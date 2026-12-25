@@ -5,7 +5,7 @@ export interface Parts {
   replies: boolean;
   /** Building, writing and reading transactions. */
   transactions: boolean;
-  /** Key pairs, signing and signature checks. Node and Bun only. A signer's key stays ready after its first signature. */
+  /** Key pairs, signing and signature checks. Node, Bun and Deno only. A signer's key stays ready after its first signature. */
   signing: boolean;
   /** Program and token addresses. */
   addresses: boolean;
@@ -22,5 +22,18 @@ export declare function patch(web3?: Web3): Parts;
 export declare function unpatch(web3?: Web3): void;
 /** Lets go of the keys that are kept ready for the next signature. Everything stays on; the next signature prepares its key again. */
 export declare function forget(): void;
+
+export interface Difference {
+  /** The function, such as `Connection.getBlock`. */
+  name: string;
+  /** Where the two results differ first, such as `transactions.3.meta.fee`. Never the values themselves: they can hold secret keys. */
+  where: string;
+}
+/**
+ * Check mode: a share of all calls runs twice, here and in web3.js itself, and the app gets web3.js's result. Server requests
+ * still go out once. A function that gives another result goes back to web3.js's own, and `report` hears about it (by default
+ * a warning on the console). In Node and Bun the variable BLOOD_WEB3_CHECK does the same: 1, or a share such as 0.01.
+ */
+export declare function check(options?: boolean | { rate?: number; report?: (difference: Difference) => void }): void;
 /** Which parts are on? */
 export declare function active(web3?: Web3): Parts;

@@ -48,9 +48,9 @@
 <section class="wrap hero">
   <h1 class="mark long">BLOOD-WEB3</h1>
   <div class="pitch">
-    <p>solana web3.js, faster where it is slow. 5,000 accounts load <b class="ink"><span data-x="node">28</span>× faster</b> on node 24, <b class="ink"><span data-x="chrome">9</span>× faster</b> in chrome.</p>
+    <p>solana web3.js, faster where it is slow. 5,000 accounts load <b class="ink"><span data-x="node">38</span>× faster</b> on node 24, <b class="ink"><span data-x="chrome">10</span>× faster</b> in chrome.</p>
     <p><b class="ink">one import</b>, no calls to change. blocks, history, swaps, signing and addresses speed up too.</p>
-    <p class="note">version 0.2. tested side by side with web3.js, not yet proven in production.</p>
+    <p class="note">version 0.3. passes web3.js's own 504 tests, not yet proven in production.</p>
   </div>
   <form class="install" aria-label="install">
     <fieldset class="tabs">
@@ -89,7 +89,7 @@
     <h2 id="numbers-h">the numbers</h2>
     <p>milliseconds for one call, without the network. median of nine rounds, every result compared. shorter is better.</p>
     <p id="machine"></p>
-    <p>your app also waits for the server, and that part does not change. <a href="https://github.com/echohtp/blood-web3#numbers">all 20 calls in five engines ↗</a></p>
+    <p>your app also waits for the server, and that part does not change. <a href="https://github.com/echohtp/blood-web3#numbers">all 22 calls in five engines ↗</a></p>
   </div>
   <div class="content">
     <form class="pick" aria-label="chart">
@@ -104,7 +104,7 @@
 <section class="wrap split" id="rust" aria-labelledby="rust-h">
   <div class="rail">
     <h2 id="rust-h">next to rust</h2>
-    <p>the same data, read and built with rust's official solana crates. 5,000 accounts take about as long, a block about a third longer. building, signing and reading single transactions is still much faster in rust.</p>
+    <p>the same data, read and built with rust's official solana crates. 5,000 accounts load sooner than in rust, a block takes about a third longer. building, signing and reading single transactions is still much faster in rust.</p>
     <p id="rust-machine"></p>
   </div>
   <div class="content">
@@ -128,7 +128,8 @@
 await connection.getProgramAccounts(programId)
 transaction.sign(wallet)
 getAssociatedTokenAddressSync(mint, owner)</code></pre>
-    <p>it replaces the slow functions inside web3.js. spl-token, anchor and your own code go through those, so they speed up too. many token accounts to read? add <code>import 'blood-web3/token'</code>.</p>
+    <p>it replaces the slow functions inside web3.js. spl-token, anchor and your own code go through those, so they speed up too. many token accounts to read? add <code>import 'blood-web3/token'</code>. using tweetnacl? add <code>import 'blood-web3/nacl'</code>.</p>
+    <p>want proof in your own app? <code>BLOOD_WEB3_CHECK=1 npm test</code> runs every call twice, here and in web3.js, and warns if they ever differ.</p>
     <p>results and errors are the same. anything unusual goes to the function web3.js came with. <code>unpatch()</code> puts everything back.</p>
   </div>
 </section>
@@ -139,7 +140,7 @@ getAssociatedTokenAddressSync(mint, owner)</code></pre>
     <dl>
       <dt>server replies</dt><dd>web3.js checks every field with general-purpose code. here each kind of reply has its own small check.</dd>
       <dt>transactions</dt><dd>building, writing and reading them, in the legacy format and version 0. reading version 1.</dd>
-      <dt>signing, in node and bun</dt><dd>uses the ed25519 they already have, in place of a javascript version, and keeps your key ready for the next signature.</dd>
+      <dt>signing, in node, bun and deno</dt><dd>uses the ed25519 they already have, in place of a javascript version, and keeps your key ready for the next signature.</dd>
       <dt>addresses</dt><dd>base58, program and token addresses run as webassembly, written in blood.</dd>
     </dl>
   </div>
@@ -151,7 +152,7 @@ getAssociatedTokenAddressSync(mint, owner)</code></pre>
     <dl>
       <dt>it changes web3.js while your app runs</dt><dd>that is how nothing else has to change. if your team does not allow that, this is not for you.</dd>
       <dt>it checks itself first</dt><dd>before the first use, replies and transactions are compared with your own web3.js on a sample. if they differ, web3.js keeps doing that part.</dd>
-      <dt>web3.js 1.x only</dt><dd><code>@solana/kit</code> works differently and is not touched. on web3.js 1.87 and older, reading blocks and transactions stays as it was.</dd>
+      <dt>web3.js 1.x only</dt><dd><code>@solana/kit</code> works differently and is not touched.</dd>
       <dt>browsers sign as before</dt><dd>they have no quick way to sign without a promise, so web3.js keeps that part there.</dd>
       <dt>your key stays ready in memory</dt><dd>from its first signature until the keypair object goes away or you call <code>forget()</code>.</dd>
       <dt>blood itself is young</dt><dd>the language calls itself early pre-alpha. signing does not use it.</dd>

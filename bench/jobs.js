@@ -4,7 +4,9 @@ import {
   Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, TransactionMessage, VersionedTransaction,
 } from '@solana/web3.js';
 import { AccountLayout, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from '@solana/spl-token';
+import nacl from 'tweetnacl';
 import { active, patch, unpatch } from '../dist/index.js';
+import { patch as patchNacl, unpatch as unpatchNacl } from '../dist/nacl.js';
 import { patch as patchToken, unpatch as unpatchToken } from '../dist/token.js';
 
 const ROUNDS = 9;
@@ -77,6 +79,7 @@ function jobs() {
     ...some(3, () => [13, 12, 40, 0]).flat(), ...some(3, () => [...some(12, (i) => i), ...random(40)]).flat(), ...random(64),
   ]));
   const tokenAccounts = some(5000, () => Buffer.from(random(165)));
+  const signedBytes = texts.map((text) => nacl.sign.detached(Buffer.from(text), payer.secretKey));
   const transfers = keys.map((toPubkey) => [SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey, lamports: 5 })]);
 
   // name: [what to do, its inputs, how to compare the results]
@@ -99,6 +102,8 @@ function jobs() {
     'AccountLayout.decode, 5,000 token accounts': [(list) => list.map((data) => AccountLayout.decode(data)), [tokenAccounts], (r) => r.map((a) => `${a.mint} ${a.owner} ${a.amount} ${a.closeAuthority}`).join()],
     'Keypair.generate': [() => Keypair.generate(), texts, (r) => String(r.secretKey.length)],
     'Keypair.fromSecretKey': [(secret) => Keypair.fromSecretKey(secret), secrets, (r) => hex(r.secretKey)],
+    'tweetnacl, sign a message': [(text) => nacl.sign.detached(Buffer.from(text), payer.secretKey), texts, hex],
+    'tweetnacl, check a signature': [(i) => nacl.sign.detached.verify(Buffer.from(texts[i]), signedBytes[i], payer.publicKey.toBytes()), some(25, (i) => i), String],
     'new PublicKey(text)': [(text) => new PublicKey(text), some(20, () => texts).flat(), String],
     'publicKey.toBase58()': [(bytes) => new PublicKey(bytes).toBase58(), some(20, () => keys.map((key) => key.toBytes())).flat(), String],
   };
@@ -111,7 +116,7 @@ export async function run() {
     const answers = {};
     for (let round = -WARMUP; round < ROUNDS; round++) {
       for (const kind of ['before', 'after']) {
-        if (kind === 'after') { patch(); patchToken(); } else { unpatch(); unpatchToken(); }
+        if (kind === 'after') { patch(); patchToken(); patchNacl(); } else { unpatch(); unpatchToken(); unpatchNacl(); }
         if (active().transactions !== (kind === 'after')) throw new Error('blood-web3 is not available here');
         const made = [];
         const start = performance.now();

@@ -21,6 +21,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: npm run test:places
   dist:
     runs-on: ubuntu-latest
     timeout-minutes: 10

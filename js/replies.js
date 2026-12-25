@@ -2,6 +2,8 @@
 // time. Here each kind of reply has its own small check. A reply that does not pass goes to web3.js, which then
 // accepts it or throws its usual error.
 import { decode, decodeMany } from 'blood58';
+import { keyMaker } from './bytes.js';
+import { copyOf } from './check.js';
 
 const text = (value) => typeof value === 'string';
 const number = (value) => typeof value === 'number' && value === value; // eslint-disable-line no-self-compare
@@ -24,8 +26,26 @@ function pass(check, value, holder, field) {
     if (typeof value !== 'string') return false;
   } else if (check === base64) {
     if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== 'string' || value[1] !== 'base64') return false;
+  } else if (check === accountList || check === infoList) {
+    if (!isAccountList(value, check === accountList)) return false;
   } else return check(value);
   notes.push(holder, field, check);
+  return true;
+}
+
+/** Checks the fields that `account` lists, for every entry. Without `keys` the entries are the accounts themselves, or null. */
+function isAccountList(entries, keys) {
+  if (!Array.isArray(entries)) return false;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (keys && !(isObject(entry) && typeof entry.pubkey === 'string')) return false;
+    const info = keys ? entry.account : entry;
+    if (info === null && !keys) continue;
+    if (!isObject(info)) return false;
+    const { data, executable, lamports, owner, rentEpoch } = info;
+    if (typeof owner !== 'string' || typeof executable !== 'boolean' || !number(lamports) || !number(rentEpoch)) return false;
+    if (!Array.isArray(data) || data.length !== 2 || typeof data[0] !== 'string' || data[1] !== 'base64') return false;
+  }
   return true;
 }
 
@@ -71,6 +91,9 @@ const parsedOnly = accountWith(parsedData);
 const parsedData64 = shape({ executable: flag, owner: address, lamports: number, data: base64, rentEpoch: number });
 const parsedAccount = (value) => (Array.isArray(value?.data) ? parsedData64(value) : parsedOnly(value));
 const keyed = (check) => list(shape({ pubkey: address, account: check }));
+/** Lists of accounts are the biggest replies, so they have a loop of their own: `readAccounts` below, with the same rules. */
+const accountList = keyed(account);
+const infoList = list(nullable(account));
 
 const signatures = list(shape({ signature: text, slot: number, err: problem, memo: nullable(text), blockTime: optional(nullable(number)) }));
 
@@ -88,25 +111,27 @@ const parsedInstruction = shape({ parsed: present, program: text, programId: add
 const eitherInstruction = (value) => isObject(value) && ('accounts' in value) !== ('parsed' in value) && ('accounts' in value ? rawInstruction : parsedInstruction)(value);
 const accountsTransaction = shape({ accountKeys: annotated, signatures: list(text) });
 
-const balances = optional(nullable(list(shape({
-  accountIndex: number, mint: text, owner: optional(text), programId: optional(text),
-  uiTokenAmount: shape({ amount: text, uiAmount: nullable(number), decimals: number, uiAmountString: optional(text) }),
-}))));
-const metaWith = (instructions) => nullable(shape({
-  err: problem,
-  fee: number,
-  innerInstructions: optional(nullable(list(shape({ index: number, instructions })))),
-  preBalances: numbers,
-  postBalances: numbers,
-  logMessages: optional(nullable(list(text))),
-  preTokenBalances: balances,
-  postTokenBalances: balances,
-  loadedAddresses: optional(shape({ writable: list(address), readonly: list(address) })),
-  computeUnitsConsumed: optional(number),
-  costUnits: optional(number),
-}));
-const meta = metaWith(compiled(text));
-const parsedMeta = metaWith(list(eitherInstruction));
+/** The checks for what a transaction did. web3.js before 1.95 does not know two of the fields: `late` leaves those out. */
+function metaChecks(late) {
+  const balances = optional(nullable(list(shape({
+    accountIndex: number, mint: text, owner: optional(text), ...(late && { programId: optional(text) }),
+    uiTokenAmount: shape({ amount: text, uiAmount: nullable(number), decimals: number, uiAmountString: optional(text) }),
+  }))));
+  const metaWith = (instructions) => nullable(shape({
+    err: problem,
+    fee: number,
+    innerInstructions: optional(nullable(list(shape({ index: number, instructions })))),
+    preBalances: numbers,
+    postBalances: numbers,
+    logMessages: optional(nullable(list(text))),
+    preTokenBalances: balances,
+    postTokenBalances: balances,
+    loadedAddresses: optional(shape({ writable: list(address), readonly: list(address) })),
+    computeUnitsConsumed: optional(number),
+    ...(late && { costUnits: optional(number) }),
+  }));
+  return { meta: metaWith(compiled(text)), parsedMeta: metaWith(list(eitherInstruction)) };
+}
 
 const voteAccounts = list(shape({
   votePubkey: text, nodePubkey: text, activatedStake: number, epochVoteAccount: flag, epochCredits: list((value) => numbers(value) && value.length === 3), commission: number, lastVote: number, rootSlot: nullable(number),
@@ -124,16 +149,19 @@ const simulationWith = (more) => withContext(shape({
 /** The second one is for older web3.js, which passes the inner instructions on without looking at them. */
 const simulations = [simulationWith({ innerInstructions: optional(nullable(list(shape({ index: number, instructions: list(eitherInstruction) })))) }), simulationWith()];
 
-const rewards = optional(list(shape({
-  pubkey: text, lamports: number, postBalance: nullable(number), rewardType: nullable(text), commission: optional(nullable(number)),
-})));
-const blockOf = (entry) => nullable(shape({
-  blockhash: text, previousBlockhash: text, parentSlot: number, transactions: list(entry), rewards, blockTime: nullable(number), blockHeight: nullable(number),
-}));
 const config = shape({ computeUnitLimit: nullable(number), heapSize: nullable(number), loadedAccountsDataSizeLimit: nullable(number), priorityFee: nullable(number) });
 
 /** The checks for transactions and blocks. Version 1 transactions only where this web3.js knows them. */
-function transactionChecks(hasV1) {
+function transactionChecks(hasV1, late, commission) {
+  const { meta, parsedMeta } = metaChecks(late);
+  const rewards = optional(list(shape({
+    pubkey: text, lamports: number, postBalance: nullable(number), rewardType: nullable(text), ...(commission && { commission: optional(nullable(number)) }),
+  })));
+  const blockOf = (entry) => nullable(shape({
+    blockhash: text, previousBlockhash: text, parentSlot: number, transactions: list(entry), rewards, blockTime: nullable(number), blockHeight: nullable(number),
+  }));
+  /** A single transaction without results: older versions refuse it, so they decide. */
+  const complete = (check) => (late ? check : (value) => value?.meta !== null && check(value));
   const version = optional(hasV1 ? oneOf(0, 1, 'legacy') : oneOf(0, 'legacy'));
   const configField = hasV1 ? { transactionConfig: optional(nullable(config)) } : null;
   const parsedTransaction = shape({
@@ -152,8 +180,8 @@ function transactionChecks(hasV1) {
     return (value) => (value?.version === 0 ? v0 : value?.version === 1 ? v1 : legacy)(value); // eslint-disable-line no-nested-ternary
   };
   const compiledEntry = byVersion();
-  const compiledSingle = nullable(byVersion(single));
-  const parsedSingle = nullable(shape({ ...single, ...parsedEntry }));
+  const compiledSingle = nullable(complete(byVersion(single)));
+  const parsedSingle = nullable(complete(shape({ ...single, ...parsedEntry })));
 
   const block = blockOf(compiledEntry);
   const parsedBlock = blockOf(shape(parsedEntry));
@@ -200,6 +228,34 @@ const samples = {
 const sampleVotes = () => [{ votePubkey: KEY, nodePubkey: HASH, activatedStake: 1, epochVoteAccount: true, epochCredits: [[1, 2, 3]], commission: 4, lastVote: 5, rootSlot: null, extra: 6 }];
 const inContext = (value) => ({ context: { slot: 1, apiVersion: 'a' }, value });
 
+/** Replies with a single value or a few. */
+const amount = shape({ amount: text, uiAmount: nullable(number), decimals: number, uiAmountString: optional(text) });
+const sampleAmount = () => ({ amount: '1', uiAmount: null, decimals: 0 });
+const one = (check, sample) => () => ['plain', check, () => JSON.parse(JSON.stringify(sample))];
+const oneInContext = (check, sample) => one(withContext(check), { context: { slot: 1, apiVersion: 'a' }, value: sample });
+const smallKinds = {
+  getBalanceAndContext: oneInContext(number, 5),
+  getLatestBlockhashAndContext: oneInContext(shape({ blockhash: text, lastValidBlockHeight: number }), { blockhash: 'a', lastValidBlockHeight: 1 }),
+  isBlockhashValid: oneInContext(flag, true),
+  getFeeForMessage: oneInContext(nullable(number), 5),
+  sendEncodedTransaction: one(text, 'a'),
+  getTokenAccountBalance: oneInContext(amount, sampleAmount()),
+  getTokenSupply: oneInContext(amount, sampleAmount()),
+  getParsedAccountInfo: () => ['plain', withContext(nullable(parsedAccount)), () => inContext(samples.parsedAccounts()[0].account)],
+  getMinimumBalanceForRentExemption: one(number, 5),
+  getEpochInfo: one(shape({ epoch: number, slotIndex: number, slotsInEpoch: number, absoluteSlot: number, blockHeight: optional(number), transactionCount: optional(number) }), { epoch: 1, slotIndex: 2, slotsInEpoch: 3, absoluteSlot: 4 }),
+  getInflationRate: one(shape({ total: number, validator: number, foundation: number, epoch: number }), { total: 1, validator: 2, foundation: 3, epoch: 4 }),
+  getSlot: one(number, 5),
+  getSlotLeader: one(text, 'a'),
+  getSlotLeaders: () => ['plain', list(address), () => [KEY, HASH]],
+  getBlockTime: one(nullable(number), 5),
+  getTransactionCount: one(number, 5),
+  getFirstAvailableBlock: one(number, 5),
+  getMinimumLedgerSlot: one(number, 5),
+  getGenesisHash: one(text, 'a'),
+  requestAirdrop: one(text, 'a'),
+};
+
 const blockSignatures = shape({ blockhash: text, previousBlockhash: text, parentSlot: number, signatures: list(text), blockTime: nullable(number) });
 const sampleBlockSignatures = () => ({ blockhash: HASH, previousBlockhash: KEY, parentSlot: 1, signatures: ['a'], blockTime: null });
 
@@ -208,15 +264,16 @@ const sampleBlockSignatures = () => ({ blockhash: HASH, previousBlockhash: KEY, 
  * several to choose from, a sample). Undefined: leave it to web3.js.
  */
 const kindsFor = (hasV1, { compiledSingle, parsedSingle, block, parsedBlock, accountsBlock }) => ({
+  ...smallKinds,
   getProgramAccounts: (_, options) => {
     if (options?.encoding !== undefined && options.encoding !== 'base64') return undefined;
-    return options?.withContext === true ? ['context', withContext(keyed(account)), () => inContext(samples.accounts())] : ['plain', keyed(account), samples.accounts];
+    return options?.withContext === true ? ['context', withContext(accountList), () => inContext(samples.accounts())] : ['plain', accountList, samples.accounts];
   },
   getParsedProgramAccounts: () => ['plain', keyed(parsedAccount), samples.parsedAccounts],
   getAccountInfoAndContext: () => ['plain', withContext(nullable(account)), () => inContext(samples.accounts()[0].account)],
-  getMultipleAccountsInfoAndContext: () => ['plain', withContext(list(nullable(account))), () => inContext([null, samples.accounts()[0].account])],
+  getMultipleAccountsInfoAndContext: () => ['plain', withContext(infoList), () => inContext([null, samples.accounts()[0].account])],
   getMultipleParsedAccounts: () => ['plain', withContext(list(nullable(parsedAccount))), () => inContext([null, ...samples.parsedAccounts().map((entry) => entry.account)])],
-  getTokenAccountsByOwner: () => ['plain', withContext(keyed(account)), () => inContext(samples.accounts())],
+  getTokenAccountsByOwner: () => ['plain', withContext(accountList), () => inContext(samples.accounts())],
   getParsedTokenAccountsByOwner: () => ['plain', withContext(keyed(parsedOnly)), () => inContext(samples.parsedAccounts().slice(0, 1))],
   getSignaturesForAddress: () => ['plain', signatures, () => [{ signature: 'a', slot: 1, err: null, memo: null }, { signature: 'b', slot: 2, err: { a: 1 }, memo: 'c', blockTime: 3, confirmationStatus: 'finalized' }]],
   getTransaction: () => ['plain', compiledSingle, () => ({ slot: 1, ...samples.entries()[0] }), build],
@@ -287,6 +344,31 @@ function buildAll(result, web3) {
 export function replies(web3, isSame) {
   const { PublicKey, Connection } = web3;
   const { constructor: Buffer } = new PublicKey(new Uint8Array(32)).toBuffer(); // web3.js's own Buffer, also in browsers
+  const keyFrom = keyMaker(PublicKey);
+
+  /** Everything `isAccountList` let through, decoded. Nothing is changed until all addresses are known to be good. */
+  function readAccounts(entries, keys) {
+    const owners = new Map();
+    let last;
+    for (const entry of entries) {
+      const owner = (keys ? entry.account : entry)?.owner;
+      if (owner !== undefined && owner !== last) owners.set(last = owner, undefined);
+    }
+    const names = [...owners.keys()];
+    const ownerBytes = decodeMany(names, 32);
+    names.forEach((name, i) => owners.set(name, keyFrom(ownerBytes, i * 32)));
+    const bytes = keys ? decodeMany(entries.map((entry) => entry.pubkey), 32) : undefined;
+    return () => {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const info = keys ? entry.account : entry;
+        if (info === null) continue;
+        info.data = Buffer.from(info.data[0], 'base64');
+        info.owner = new PublicKey(owners.get(info.owner));
+        if (keys) entry.pubkey = keyFrom(bytes, i * 32);
+      }
+    };
+  }
 
   /** Checks `value` and changes what needs changing. False, with nothing changed, if anything is unusual. */
   function accept(check, value, fills) {
@@ -295,11 +377,15 @@ export function replies(web3, isSame) {
     try {
       const holder = { value };
       if (!pass(check, value, holder, 'value')) return false;
+      if (notes.length === 3 && (notes[2] === accountList || notes[2] === infoList)) {
+        readAccounts(notes[0][notes[1]], notes[2] === accountList)();
+        return true;
+      }
       const known = new Map();
       for (let i = 0; i < notes.length; i += 3) if (notes[i + 2] === address) known.set(notes[i][notes[i + 1]], undefined);
       const texts = [...known.keys()];
       const bytes = decodeMany(texts, 32);
-      texts.forEach((name, i) => known.set(name, new PublicKey(bytes.subarray(i * 32, i * 32 + 32))));
+      texts.forEach((name, i) => known.set(name, keyFrom(bytes, i * 32)));
       const made = new Array(notes.length / 3);
       for (let i = 0; i < notes.length; i += 3) {
         const old = notes[i][notes[i + 1]];
@@ -327,8 +413,9 @@ export function replies(web3, isSame) {
   const answering = (connection, name, answer) => Object.create(connection, { [name]: { value: answer } });
 
   const hasV1 = typeof web3.MessageV1 === 'function';
-  const kinds = kindsFor(hasV1, transactionChecks(hasV1));
-  const methods = Object.entries(kinds).map(([name, kindOf]) => [Connection.prototype, name, (own) => {
+  const versions = [transactionChecks(hasV1, true, true), transactionChecks(hasV1, false, true), transactionChecks(hasV1, false, false)]; // newest first
+  const kinds = kindsFor(hasV1, Object.fromEntries(Object.keys(versions[0]).map((name) => [name, versions.map((checks) => checks[name])])));
+  const methods = Object.entries(kinds).map(([name, kindOf]) => [Connection.prototype, name, (own, compare) => {
     const modes = new Map(); // kind of reply: { check, fills: add missing fields? }, or null if the self-check failed
     const isBatch = name.endsWith('Transactions');
     const channel = isBatch ? '_rpcBatchRequest' : '_rpcRequest';
@@ -360,19 +447,26 @@ export function replies(web3, isSame) {
       try {
         return await own.apply(answering(this, channel, async (...request) => {
           const reply = await this[channel](...request);
-          const result = readAll(reply, check, finish, fills);
+          const copy = copyOf(reply); // check mode: web3.js reads the reply too
+          const result = readAll(copy ?? reply, check, finish, fills);
           if (result === undefined) return reply;
           done.result = result;
+          done.compared = copy !== undefined;
+          if (done.compared) return reply;
           throw done;
-        }), args);
+        }), args).then((value) => {
+          if (done.compared) compare({ value: done.result }, { value });
+          return value;
+        });
       } catch (error) {
         if (error === done) return done.result;
+        if (done.compared) compare({ value: done.result }, { error });
         throw error;
       }
     };
   }]);
 
-  const live = Object.entries(updates).map(([name, [check, passOn, sample]]) => [Connection.prototype, name, (own) => {
+  const live = Object.entries(updates).map(([name, [check, passOn, sample]]) => [Connection.prototype, name, (own, compare) => {
     let mode;
     const run = (connection, update, fills) => {
       if (!accept(check, update, fills)) return false;
@@ -391,7 +485,16 @@ export function replies(web3, isSame) {
         const expected = seen((target, made) => own.call(target, made));
         mode = [false, true].find((fills) => isSame(expected, seen((target, made) => run(target, made, fills)))) ?? null;
       }
-      if (mode === null || !run(this, update, mode)) own.call(this, update);
+      const copy = mode === null ? undefined : copyOf(update); // check mode: web3.js reads the update too
+      if (copy !== undefined) {
+        let mine;
+        const isRead = run({ _handleServerNotification: (...args) => { mine = args; } }, copy, mode);
+        const pass = (...args) => {
+          if (isRead) compare({ value: mine }, { value: args });
+          this._handleServerNotification(...args);
+        };
+        own.call(Object.create(this, { _handleServerNotification: { value: pass } }), update);
+      } else if (mode === null || !run(this, update, mode)) own.call(this, update);
     };
   }]);
   return [...methods, ...live];

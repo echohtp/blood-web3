@@ -31,6 +31,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var index_exports = {};
 __export(index_exports, {
   active: () => active,
+  check: () => check,
   forget: () => forget,
   patch: () => patch,
   unpatch: () => unpatch
@@ -41,20 +42,213 @@ var import_blood_pda = require("blood-pda");
 var import_blood583 = require("blood58");
 var import_bs58 = __toESM(require("bs58"), 1);
 
+// js/bytes.js
+function writeKey(key, to, at) {
+  const { words, length, negative, red } = key._bn;
+  if (length > 10 || negative !== 0 || red) return false;
+  let held = 0;
+  let bits = 0;
+  let next = at + 31;
+  for (let i = 0; i < 10; i++) {
+    const word = i < length ? words[i] : 0;
+    if (!(word >= 0 && word < 67108864)) return false;
+    held |= word << bits;
+    const rest = bits > 6 ? word >>> 32 - bits : 0;
+    to[next--] = held;
+    to[next--] = held >>> 8;
+    to[next--] = held >>> 16;
+    if (i === 9) return word < 4194304;
+    if (bits >= 6) {
+      to[next--] = held >>> 24;
+      held = rest;
+      bits -= 6;
+    } else {
+      held >>>= 24;
+      bits += 2;
+    }
+  }
+  return true;
+}
+function keyMaker(PublicKey2) {
+  const { constructor: BN } = new PublicKey2(new Uint8Array(32).fill(1))._bn;
+  const holder = { _bn: null };
+  const direct = (bytes, at) => {
+    const four = (i) => (bytes[at + i] << 24 | bytes[at + i + 1] << 16 | bytes[at + i + 2] << 8 | bytes[at + i + 3]) >>> 0;
+    const a = four(28);
+    const b = four(24);
+    const c = four(20);
+    const d = four(16);
+    const e = four(12);
+    const f = four(8);
+    const g = four(4);
+    const h = four(0);
+    const words = [
+      a & 67108863,
+      (a >>> 26 | b << 6) & 67108863,
+      (b >>> 20 | c << 12) & 67108863,
+      (c >>> 14 | d << 18) & 67108863,
+      (d >>> 8 | e << 24) & 67108863,
+      e >>> 2 & 67108863,
+      (e >>> 28 | f << 4) & 67108863,
+      (f >>> 22 | g << 10) & 67108863,
+      (g >>> 16 | h << 16) & 67108863,
+      h >>> 10,
+      0
+    ];
+    let length = 10;
+    while (length > 1 && words[length - 1] === 0) length--;
+    const number2 = new BN(0);
+    number2.words = words;
+    number2.length = length;
+    holder._bn = number2;
+    return new PublicKey2(holder);
+  };
+  const plain = (bytes, at) => new PublicKey2(bytes.subarray(at, at + 32));
+  try {
+    for (let i = 0; i < 40; i++) {
+      const bytes = Uint8Array.from({ length: 32 }, (_, n) => n < i ? 0 : n * 37 + i * 101 + 129 & 255);
+      const [ours, own] = [direct(bytes, 0)._bn, plain(bytes, 0)._bn];
+      if (JSON.stringify([ours.words, ours.length, ours.negative, ours.red, Object.keys(ours)]) !== JSON.stringify([own.words, own.length, own.negative, own.red, Object.keys(own)])) return plain;
+    }
+    return direct;
+  } catch {
+    return plain;
+  }
+}
+function isSameKey(a, b) {
+  const [x, y] = [a._bn, b._bn];
+  if (x === y) return true;
+  if (x.length !== y.length || x.negative !== y.negative) return false;
+  for (let i = 0; i < x.length; i++) if (x.words[i] !== y.words[i]) return false;
+  return true;
+}
+var shortId = ({ _bn: { words, length } }) => length > 1 ? words[0] + words[1] * 67108864 : words[0];
+
+// js/same.js
+function isSame(a, b) {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+  if (typeof a.toBase58 === "function") return a.toBase58() === b.toBase58();
+  if (a instanceof Map) return isSame([...a], [...b]);
+  const names = Object.keys(a);
+  return names.length === Object.keys(b).length && names.every((name) => Object.hasOwn(b, name) && isSame(a[name], b[name]));
+}
+
+// js/check.js
+var settings;
+var running;
+var wanted = () => settings !== void 0 && Math.random() < settings.rate;
+function as(kind, job) {
+  const before = running;
+  running = kind;
+  try {
+    return { value: job() };
+  } catch (error) {
+    return { error };
+  } finally {
+    running = before;
+  }
+}
+function placeOf(a, b, path = []) {
+  const isPlain = (value) => typeof value === "object" && value !== null && typeof value.toBase58 !== "function";
+  if (isPlain(a) && isPlain(b)) {
+    for (const name of /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (Object.hasOwn(a, name) !== Object.hasOwn(b, name) || !isSame(a[name], b[name])) return placeOf(a[name], b[name], [...path, name]);
+    }
+  }
+  return path.join(".");
+}
+function compare(entry, fast, own) {
+  const same = as("own", () => "error" in own ? "error" in fast && String(fast.error) === String(own.error) : "value" in fast && isSame(fast.value, own.value)).value;
+  if (same) return;
+  entry.off();
+  const where = "value" in fast && "value" in own ? as("own", () => placeOf(fast.value, own.value)).value : "error";
+  try {
+    settings?.report({ name: entry.label, where });
+  } catch {
+  }
+}
+var finish = (outcome) => {
+  if ("error" in outcome) throw outcome.error;
+  return outcome.value;
+};
+function signaturesOf({ signatures: signatures2 }) {
+  const saved = signatures2.map((entry) => entry instanceof Uint8Array ? entry : { ...entry });
+  return { saved, restore: () => {
+    signatures2.length = 0;
+    signatures2.push(...saved.map((entry) => entry instanceof Uint8Array ? entry : { ...entry }));
+  } };
+}
+function compared(entry) {
+  const { own, fast, name } = entry;
+  return function(...args) {
+    if (running !== void 0 || !wanted()) return (running === "own" ? own : fast).apply(this, args);
+    if (name === "generate") {
+      const made2 = as("fast", () => fast.apply(this, args));
+      const again = as("own", () => this.fromSeed(made2.value.secretKey.slice(0, 32)));
+      compare(entry, made2, again);
+      return finish(again);
+    }
+    const signs = name === "sign" || name === "_partialSign";
+    const before = signs ? signaturesOf(this) : void 0;
+    const mine = as("fast", () => fast.apply(this, args));
+    if (signs) {
+      if ("value" in mine) mine.value = signaturesOf(this).saved;
+      before.restore();
+    }
+    const theirs = as("own", () => own.apply(this, args));
+    if (theirs.value instanceof Promise) {
+      const settle = (outcome) => Promise.resolve(outcome.value).then((value) => ({ value }), (error) => ({ error }));
+      return Promise.all(["error" in mine ? mine : settle(mine), settle(theirs)]).then(([a, b]) => {
+        compare(entry, a, b);
+        return finish(b);
+      });
+    }
+    compare(entry, mine, signs && "value" in theirs ? { value: signaturesOf(this).saved } : theirs);
+    return finish(theirs);
+  };
+}
+var copyOf = (reply) => wanted() ? JSON.parse(JSON.stringify(reply)) : void 0;
+function entryOf({ target, name, label, own, fast, isReply }) {
+  const set = (value) => Object.defineProperty(target, name, { ...Object.getOwnPropertyDescriptor(target, name), value });
+  const entry = {
+    label,
+    own,
+    fast,
+    name,
+    isOff: false,
+    /** Follows the settings. */
+    update() {
+      if (!entry.isOff && !isReply) set(settings === void 0 ? fast : compared(entry));
+    },
+    off() {
+      entry.isOff = true;
+      set(own);
+    },
+    compare: (mine, theirs) => compare(entry, mine, theirs)
+  };
+  return entry;
+}
+var warn = ({ name, where }) => globalThis.console?.warn(`blood-web3: ${name} gave another result than web3.js${where ? ` (${where})` : ""}. It is off now. Please report this: https://github.com/echohtp/blood-web3/issues`);
+function setCheck(options) {
+  const { rate = 1, report = warn } = typeof options === "object" && options !== null ? options : { rate: options === true ? 1 : Number(options ?? 1) };
+  if (!(rate >= 0 && rate <= 1) || typeof report !== "function") throw new TypeError("Expected check({ rate: 0 to 1, report: function })");
+  settings = rate > 0 ? { rate, report } : void 0;
+}
+function checkFromEnvironment() {
+  if (globalThis.Deno !== void 0) return;
+  let asked;
+  try {
+    asked = Number(globalThis.process?.env?.BLOOD_WEB3_CHECK);
+  } catch {
+  }
+  if (asked > 0 && asked <= 1) setCheck({ rate: asked });
+}
+
 // js/keys.js
 var PKCS8 = [48, 46, 2, 1, 0, 48, 5, 6, 3, 43, 101, 112, 4, 34, 4, 32];
 var SPKI = [48, 42, 48, 5, 6, 3, 43, 101, 112, 3, 33, 0];
-var crypto = (() => {
-  try {
-    const found = globalThis.process?.getBuiltinModule?.("crypto");
-    const secret = globalThis.Buffer.from("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "hex");
-    const made2 = found.sign(null, new Uint8Array(0), privateKey(secret));
-    return made2.toString("hex").startsWith("e5564300c360ac729086e2cc806e828a") ? found : null;
-  } catch {
-    return null;
-  }
-})();
-var available = crypto !== null;
+var crypto = null;
 function wrap(head, body) {
   const key = globalThis.Buffer.alloc(head.length + 32);
   key.set(head);
@@ -89,16 +283,20 @@ function readyKey(signer, seed) {
   ready.set(signer, entry);
   return entry;
 }
+var pointOf = (key) => new Uint8Array(crypto.createPublicKey(key).export({ format: "der", type: "spki" }).subarray(12));
+function derived(entry) {
+  entry.publicKey ??= pointOf(entry.key);
+  return entry.publicKey;
+}
+var signWith = ({ key }, message2) => new Uint8Array(crypto.sign(null, message2, key));
 function sign(message2, signer) {
   const { secretKey } = signer;
   if (!isBytes(secretKey, 64) || !(message2 instanceof Uint8Array)) return void 0;
-  return new Uint8Array(crypto.sign(null, message2, readyKey(signer, secretKey.subarray(0, 32)).key));
+  return signWith(readyKey(signer, secretKey.subarray(0, 32)), message2);
 }
 function remember(stored, signature, message2, signer) {
   const entry = ready.get(signer);
-  if (entry === void 0 || typeof stored !== "object" || stored === null) return;
-  entry.publicKey ??= new Uint8Array(crypto.createPublicKey(entry.key).export({ format: "der", type: "spki" }).subarray(12));
-  made.set(stored, { signature, message: new Uint8Array(message2), publicKey: entry.publicKey });
+  if (entry !== void 0 && typeof stored === "object" && stored !== null) made.set(stored, { signature, message: new Uint8Array(message2), publicKey: derived(entry) });
 }
 var isEqual = (a, b) => globalThis.Buffer.compare(a, b) === 0;
 var isKnown = (signature, message2, publicKey) => {
@@ -106,31 +304,55 @@ var isKnown = (signature, message2, publicKey) => {
   return known !== void 0 && isEqual(known.signature, signature) && isEqual(known.publicKey, publicKey) && isEqual(known.message, message2);
 };
 function publicKeyOf(seed) {
-  return withKey(seed, (key) => new Uint8Array(crypto.createPublicKey(key).export({ format: "der", type: "spki" }).subarray(12)));
+  return pointOf(withKey(seed, (key) => crypto.createPrivateKey(key)));
+}
+function newPair() {
+  const { privateKey: secret, publicKey } = crypto.generateKeyPairSync("ed25519", {
+    privateKeyEncoding: { format: "der", type: "pkcs8" },
+    publicKeyEncoding: { format: "der", type: "spki" }
+  });
+  const secretKey = new Uint8Array(64);
+  secretKey.set(secret.subarray(16, 48));
+  secretKey.set(publicKey.subarray(12), 32);
+  secret.fill(0);
+  return secretKey;
 }
 var isPlainPoint = (bytes, at) => {
   const [top, next] = [bytes[at + 31] & 127, bytes[at + 30]];
   return !(top === 127 && next === 255) && !(top === 0 && next === 0);
 };
+function verify(signature, message2, publicKey) {
+  return crypto.verify(null, message2, { key: wrap(SPKI, publicKey), format: "der", type: "spki" }, signature);
+}
+var sha512 = (data) => new Uint8Array(crypto.createHash("sha512").update(data).digest());
 function isValid(signature, message2, publicKey) {
   if (!isBytes(signature, 64) || !isBytes(publicKey, 32) || !(message2 instanceof Uint8Array)) return false;
   if (!isPlainPoint(signature, 0) || !isPlainPoint(publicKey, 0)) return false;
-  if (isKnown(signature, message2, publicKey)) return true;
-  return crypto.verify(null, message2, { key: wrap(SPKI, publicKey), format: "der", type: "spki" }, signature);
+  return isKnown(signature, message2, publicKey) || verify(signature, message2, publicKey);
 }
+try {
+  crypto = globalThis.process?.getBuiltinModule?.("crypto") ?? null;
+  if (crypto !== null && !works()) crypto = null;
+} catch {
+  crypto = null;
+}
+function works() {
+  const { Buffer: Buffer2 } = globalThis;
+  const seed = Buffer2.from("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", "hex");
+  const publicKey = Buffer2.from("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "hex");
+  const signature = Buffer2.from("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00", "hex");
+  const message2 = Uint8Array.of(114);
+  const entry = readyKey({}, seed);
+  const pair = newPair();
+  return isEqual(derived(entry), publicKey) && isEqual(publicKeyOf(seed), publicKey) && isEqual(signWith(entry, message2), signature) && verify(signature, message2, publicKey) && !verify(signature, Uint8Array.of(115), publicKey) && isEqual(publicKeyOf(pair.subarray(0, 32)), pair.subarray(32)) && sha512(message2).length === 64;
+}
+var available = crypto !== null;
 function keys({ Keypair: Keypair2, Transaction: Transaction2, VersionedTransaction: VersionedTransaction2 }) {
   if (!available) return [];
   const allValid = (transaction2, message2, requireAll) => transaction2.signatures.every(({ signature, publicKey }) => signature === null ? !requireAll : isValid(signature, message2, publicKey.toBytes()));
   return [
     [Keypair2, "generate", () => function generate() {
-      const { privateKey: secret, publicKey } = crypto.generateKeyPairSync("ed25519", {
-        privateKeyEncoding: { format: "der", type: "pkcs8" },
-        publicKeyEncoding: { format: "der", type: "spki" }
-      });
-      const secretKey = new Uint8Array(64);
-      secretKey.set(secret.subarray(16, 48));
-      secretKey.set(publicKey.subarray(12), 32);
-      secret.fill(0);
+      const secretKey = newPair();
       return new Keypair2({ publicKey: secretKey.slice(32), secretKey });
     }],
     [Keypair2, "fromSeed", (own) => function fromSeed(seed) {
@@ -209,9 +431,15 @@ var Writer = class {
     else if (Array.isArray(values)) for (let i = 0; i < values.length; i++) this.byte(values[i]);
     else this.failed = true;
   }
-  key(bytes) {
+  /** The 32 bytes behind an address in text form. */
+  text(address2) {
+    const bytes = (0, import_blood58.decode)(address2);
     if (bytes.length !== 32) this.failed = true;
     else this.many(bytes);
+  }
+  key(key) {
+    if (this.at + 32 > PACKET || !writeKey(key, this.bytes, this.at)) this.failed = true;
+    else this.at += 32;
   }
 };
 var Reader = class {
@@ -256,11 +484,15 @@ var Reader = class {
 };
 function accountsOf(instructions, payerKey) {
   if (!Array.isArray(instructions)) return void 0;
-  const accounts = /* @__PURE__ */ new Map();
+  const accounts = [];
+  const byId = /* @__PURE__ */ new Map();
   const add = (key) => {
-    const address2 = key.toBase58();
-    let account2 = accounts.get(address2);
-    if (account2 === void 0) accounts.set(address2, account2 = { key, isSigner: false, isWritable: false, isInvoked: false, index: -1 });
+    const id = shortId(key);
+    const last = byId.get(id);
+    for (let account3 = last; account3 !== void 0; account3 = account3.before) if (isSameKey(account3.key, key)) return account3;
+    const account2 = { key, isSigner: false, isWritable: false, isInvoked: false, index: -1, before: last };
+    byId.set(id, account2);
+    accounts.push(account2);
     return account2;
   };
   const payer = add(payerKey);
@@ -279,25 +511,41 @@ function accountsOf(instructions, payerKey) {
     });
     used.push({ program, list: list2 });
   }
-  return accounts.size > 256 ? void 0 : { accounts: [...accounts.values()], used };
+  return accounts.length > 256 ? void 0 : { accounts, used };
+}
+var indexes = /* @__PURE__ */ new WeakMap();
+function placesOf(addresses) {
+  const known = indexes.get(addresses);
+  if (known !== void 0 && known.numbers.length === addresses.length) {
+    let i = 0;
+    while (i < addresses.length && addresses[i]._bn === known.numbers[i]) i++;
+    if (i === addresses.length) return known.places;
+  }
+  const places = /* @__PURE__ */ new Map();
+  addresses.forEach((key, i) => {
+    const id = shortId(key);
+    const same = places.get(id);
+    if (same === void 0) places.set(id, [i]);
+    else same.push(i);
+  });
+  indexes.set(addresses, { numbers: addresses.map((key) => key._bn), places });
+  return places;
 }
 function lookUp(table2, accounts, found, isWritable) {
   const { addresses } = table2.state;
-  const indexes = [];
+  const places = placesOf(addresses);
+  const positions = [];
   for (let i = 0; i < accounts.length; i++) {
     const account2 = accounts[i];
     if (account2 === void 0 || account2.isSigner || account2.isInvoked || account2.isWritable !== isWritable) continue;
-    const { _bn: number2 } = account2.key;
-    const word = number2.words[0];
-    let index = 0;
-    while (index < addresses.length && !(addresses[index]._bn.words[0] === word && addresses[index]._bn.eq(number2))) index++;
-    if (index === addresses.length) continue;
+    const index = places.get(shortId(account2.key))?.find((place) => isSameKey(addresses[place], account2.key));
+    if (index === void 0) continue;
     if (index > 255) return void 0;
-    indexes.push(index);
+    positions.push(index);
     found.push(account2);
     accounts[i] = void 0;
   }
-  return indexes;
+  return positions;
 }
 function arrange(accounts) {
   const groups = [[], [], [], []];
@@ -312,9 +560,44 @@ function arrange(accounts) {
   };
 }
 var order;
-function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: MessageV02, MessageV1: MessageV12, VersionedMessage: VersionedMessage2, Transaction: Transaction2, TransactionInstruction: TransactionInstruction2, VersionedTransaction: VersionedTransaction2 }) {
+var RANKS = new Uint8Array(128);
+for (const [i, letters] of [..."0123456789", ...Array.from({ length: 26 }, (_, n) => String.fromCharCode(97 + n))].entries()) for (const letter of [letters, letters.toUpperCase()]) RANKS[letter.charCodeAt(0)] = i;
+function rankOf(address2) {
+  let rank = 0;
+  for (let i = 0; i < 10; i++) rank = rank * 36 + RANKS[address2.charCodeAt(i)];
+  return rank;
+}
+var compiled = /* @__PURE__ */ new WeakMap();
+function inputsOf(recentBlockhash, feePayer, instructions) {
+  const list2 = [recentBlockhash, feePayer._bn];
+  for (const { programId, keys: keys2, data } of instructions) {
+    list2.push(programId._bn, keys2.length, new Uint8Array(data));
+    for (const { pubkey, isSigner, isWritable } of keys2) list2.push(pubkey._bn, isSigner, isWritable);
+  }
+  return list2;
+}
+function isSameData(a, b) {
+  if (!(b instanceof Uint8Array) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function isUnchanged(list2, recentBlockhash, feePayer, instructions) {
+  if (list2[0] !== recentBlockhash || list2[1] !== feePayer._bn) return false;
+  let at = 2;
+  for (const { programId, keys: keys2, data } of instructions) {
+    if (at >= list2.length || list2[at] !== programId._bn || list2[at + 1] !== keys2.length || !isSameData(list2[at + 2], data)) return false;
+    at += 3;
+    for (const { pubkey, isSigner, isWritable } of keys2) {
+      if (list2[at] !== pubkey._bn || list2[at + 1] !== isSigner || list2[at + 2] !== isWritable) return false;
+      at += 3;
+    }
+  }
+  return at === list2.length;
+}
+function messages({ AddressLookupTableAccount: AddressLookupTableAccount2, PublicKey: PublicKey2, Message: Message2, MessageV0: MessageV02, MessageV1: MessageV12, VersionedMessage: VersionedMessage2, Transaction: Transaction2, TransactionInstruction: TransactionInstruction2, VersionedTransaction: VersionedTransaction2 }) {
   const { constructor: Buffer2 } = new PublicKey2(new Uint8Array(32)).toBuffer();
-  const copyOf = (key2) => new PublicKey2(key2);
+  const copyOf2 = (key2) => new PublicKey2(key2);
+  const keyFrom = keyMaker(PublicKey2);
   function compileV0({ payerKey, instructions, recentBlockhash, addressLookupTableAccounts }) {
     const found = accountsOf(instructions, payerKey);
     if (found === void 0) return void 0;
@@ -334,7 +617,7 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
     for (const account2 of readonly) account2.index = next++;
     return new MessageV02({
       header: header2,
-      staticAccountKeys: ordered.map(({ key: key2 }) => copyOf(key2)),
+      staticAccountKeys: ordered.map(({ key: key2 }) => copyOf2(key2)),
       recentBlockhash,
       compiledInstructions: used.map(({ program, list: list2 }, i) => ({
         programIdIndex: program.index,
@@ -360,7 +643,11 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
     });
   }
   function compileTransaction() {
-    if (this._message && JSON.stringify(this.toJSON()) === JSON.stringify(this._json)) return this._message;
+    const known = compiled.get(this);
+    if (this._message) {
+      if (known?.message === this._message && known.json === this._json && !this.nonceInfo && this.feePayer && isUnchanged(known.inputs, this.recentBlockhash, this.feePayer, this.instructions) && known.signers.length === this.signatures.length && known.signers.every((number2, i) => number2 === this.signatures[i].publicKey._bn)) return this._message;
+      if (JSON.stringify(this.toJSON()) === JSON.stringify(this._json)) return this._message;
+    }
     let { recentBlockhash, instructions } = this;
     if (this.nonceInfo) {
       const { nonce, nonceInstruction } = this.nonceInfo;
@@ -369,6 +656,11 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
     }
     const feePayer = this.feePayer || this.signatures[0]?.publicKey;
     if (!recentBlockhash || !feePayer || instructions.length === 0) return void 0;
+    if (known !== void 0 && known.json === void 0 && isUnchanged(known.inputs, recentBlockhash, feePayer, instructions)) {
+      const { header: header3, accountKeys, instructions: parts } = known.message;
+      if (this.signatures.some(({ publicKey }) => accountKeys.findIndex((key2) => isSameKey(key2, publicKey)) >>> 0 >= header3.numRequiredSignatures)) return void 0;
+      return new Message2({ header: { ...header3 }, accountKeys, recentBlockhash, instructions: parts.map(({ programIdIndex, accounts: accounts2, data }) => ({ programIdIndex, accounts: accounts2.slice(), data })) });
+    }
     const accounts = /* @__PURE__ */ new Map();
     const programs = [];
     const used = [];
@@ -379,7 +671,7 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
         if (typeof isSigner !== "boolean" || typeof isWritable !== "boolean") return void 0;
         const address3 = pubkey.toBase58();
         let account2 = accounts.get(address3);
-        if (account2 === void 0) accounts.set(address3, account2 = { key: pubkey, address: address3, isSigner, isWritable, index: -1 });
+        if (account2 === void 0) accounts.set(address3, account2 = { key: pubkey, address: address3, rank: rankOf(address3), isSigner, isWritable, index: -1 });
         else {
           account2.isWritable ||= isWritable;
           account2.isSigner ||= isSigner;
@@ -390,7 +682,7 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
       programs.push([address2, programId]);
       used.push({ address: address2, list: list2, data });
     }
-    for (const [address2, key2] of programs) if (!accounts.has(address2)) accounts.set(address2, { key: key2, address: address2, isSigner: false, isWritable: false, index: -1 });
+    for (const [address2, key2] of programs) if (!accounts.has(address2)) accounts.set(address2, { key: key2, address: address2, rank: rankOf(address2), isSigner: false, isWritable: false, index: -1 });
     order ??= new Intl.Collator("en", { localeMatcher: "best fit", usage: "sort", sensitivity: "variant", ignorePunctuation: false, numeric: false, caseFirst: "lower" }).compare;
     const payerAddress = feePayer.toBase58();
     const payer = accounts.get(payerAddress) ?? { key: feePayer, address: payerAddress, index: -1 };
@@ -400,13 +692,13 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
     const sorted = [...accounts.values()].sort((x, y) => {
       if (x.isSigner !== y.isSigner) return x.isSigner ? -1 : 1;
       if (x.isWritable !== y.isWritable) return x.isWritable ? -1 : 1;
-      return order(x.address, y.address);
+      return x.rank - y.rank || order(x.address, y.address);
     });
     accounts.set(payerAddress, payer);
     if (this.signatures.some(({ publicKey }) => !accounts.get(publicKey.toBase58())?.isSigner)) return void 0;
     const { ordered, header: header2 } = arrange([payer, ...sorted]);
-    return new Message2({
-      header: header2,
+    const make = () => new Message2({
+      header: { ...header2 },
       accountKeys: ordered.map(({ key: key2 }) => key2),
       recentBlockhash,
       instructions: used.map(({ address: address2, list: list2, data }) => ({
@@ -415,14 +707,21 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
         data: (0, import_blood58.encode)(data)
       }))
     });
+    compiled.set(this, { message: make(), json: void 0, inputs: inputsOf(recentBlockhash, feePayer, instructions) });
+    return make();
+  }
+  function keysIn(bytes, start) {
+    const keys2 = [];
+    for (let at = start; at < bytes.length; at += 32) keys2.push(keyFrom(bytes, at));
+    return keys2;
   }
   function writeHeader(to, { numRequiredSignatures, numReadonlySignedAccounts, numReadonlyUnsignedAccounts }, keys2, recentBlockhash) {
     to.byte(numRequiredSignatures);
     to.byte(numReadonlySignedAccounts);
     to.byte(numReadonlyUnsignedAccounts);
     to.length(keys2.length);
-    for (const key2 of keys2) to.key(key2.toBuffer());
-    to.key((0, import_blood58.decode)(recentBlockhash));
+    for (const key2 of keys2) to.key(key2);
+    to.text(recentBlockhash);
   }
   function writeV0() {
     const to = new Writer();
@@ -437,7 +736,7 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
     }
     to.length(this.addressTableLookups.length);
     for (const { accountKey, writableIndexes, readonlyIndexes } of this.addressTableLookups) {
-      to.key(accountKey.toBuffer());
+      to.key(accountKey);
       to.list(writableIndexes);
       to.list(readonlyIndexes);
     }
@@ -470,10 +769,10 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
   }
   function readHeader(from) {
     const header2 = { numRequiredSignatures: from.byte(), numReadonlySignedAccounts: from.byte(), numReadonlyUnsignedAccounts: from.byte() };
-    const keys2 = [];
-    for (let left = from.length(); left > 0 && !from.failed; left--) keys2.push(from.view(32));
+    const count = from.length();
+    const keys2 = from.view(count * 32);
     const recentBlockhash = from.view(32);
-    return from.failed ? void 0 : { header: header2, keys: keys2.map(copyOf), recentBlockhash: (0, import_blood58.encode)(recentBlockhash) };
+    return from.failed ? void 0 : { header: header2, keys: keysIn(keys2, 0), recentBlockhash: (0, import_blood58.encode)(recentBlockhash) };
   }
   function readV0(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes[0] !== 128) return void 0;
@@ -489,7 +788,7 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
     for (let left = from.length(); left > 0 && !from.failed; left--) {
       const key2 = from.view(32);
       if (from.failed) return void 0;
-      addressTableLookups.push({ accountKey: new PublicKey2(key2), writableIndexes: from.list(), readonlyIndexes: from.list() });
+      addressTableLookups.push({ accountKey: keyFrom(key2, 0), writableIndexes: from.list(), readonlyIndexes: from.list() });
     }
     if (from.failed) return void 0;
     return new MessageV02({ header: start.header, staticAccountKeys: start.keys, recentBlockhash: start.recentBlockhash, compiledInstructions, addressTableLookups });
@@ -499,17 +798,16 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
     const from = new Reader(bytes);
     from.byte();
     const header2 = { numRequiredSignatures: from.byte(), numReadonlySignedAccounts: from.byte(), numReadonlyUnsignedAccounts: from.byte() };
-    const settings = from.four();
+    const settings2 = from.four();
     const recentBlockhash = from.view(32);
     const instructionCount = from.byte();
-    const keys2 = [];
-    for (let left = from.byte(); left > 0 && !from.failed; left--) keys2.push(from.view(32));
-    if (from.failed || settings > 31 || (settings & 3) === 1 || (settings & 3) === 2) return void 0;
+    const keys2 = from.view(from.byte() * 32);
+    if (from.failed || settings2 > 31 || (settings2 & 3) === 1 || (settings2 & 3) === 2) return void 0;
     const transactionConfig = { computeUnitLimit: null, heapSize: null, loadedAccountsDataSizeLimit: null, priorityFee: null };
-    if (settings & 3) transactionConfig.priorityFee = from.four() + from.four() * 2 ** 32;
-    if (settings & 4) transactionConfig.computeUnitLimit = from.four();
-    if (settings & 8) transactionConfig.loadedAccountsDataSizeLimit = from.four();
-    if (settings & 16) transactionConfig.heapSize = from.four();
+    if (settings2 & 3) transactionConfig.priorityFee = from.four() + from.four() * 2 ** 32;
+    if (settings2 & 4) transactionConfig.computeUnitLimit = from.four();
+    if (settings2 & 8) transactionConfig.loadedAccountsDataSizeLimit = from.four();
+    if (settings2 & 16) transactionConfig.heapSize = from.four();
     const sizes = [];
     for (let left = instructionCount; left > 0 && !from.failed; left--) sizes.push([from.byte(), from.byte(), from.byte() + from.byte() * 256]);
     const compiledInstructions = sizes.map(([programIdIndex, accounts, data]) => ({
@@ -518,7 +816,7 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
       data: new Uint8Array(from.view(data))
     }));
     if (from.failed || from.at !== bytes.length || transactionConfig.priorityFee > Number.MAX_SAFE_INTEGER) return void 0;
-    return new MessageV12({ header: header2, staticAccountKeys: keys2.map(copyOf), recentBlockhash: (0, import_blood58.encode)(recentBlockhash), compiledInstructions, transactionConfig });
+    return new MessageV12({ header: header2, staticAccountKeys: keysIn(keys2, 0), recentBlockhash: (0, import_blood58.encode)(recentBlockhash), compiledInstructions, transactionConfig });
   }
   function readLegacy(source) {
     const bytes = Array.isArray(source) && source.every(isByte) ? Uint8Array.from(source) : source;
@@ -568,14 +866,27 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
     }));
     transaction2._message = message2;
     transaction2._json = transaction2.toJSON();
+    compiled.set(transaction2, { message: message2, json: transaction2._json, signers: accountKeys.slice(0, count).map((key2) => key2._bn), inputs: inputsOf(message2.recentBlockhash, accountKeys[0], transaction2.instructions) });
     return transaction2;
   }
+  function readTable(data) {
+    if (!(data instanceof Uint8Array) || data.length < 56 || data.length % 32 !== 24 || data[21] > 1) return void 0;
+    const view = new DataView(data.buffer, data.byteOffset, data.length);
+    if (view.getUint32(0, true) !== 1) return void 0;
+    return {
+      deactivationSlot: view.getBigUint64(4, true),
+      lastExtendedSlot: view.getUint32(12, true) + view.getUint32(16, true) * 2 ** 32,
+      lastExtendedSlotStartIndex: data[20],
+      authority: data[21] === 1 ? keyFrom(data, 22) : void 0,
+      addresses: keysIn(data, 56)
+    };
+  }
   const key = (n) => new PublicKey2(Uint8Array.from({ length: 32 }, (_, i) => n * 167 + i * i * 31 + n * i * 13 + 7 & 255));
-  const meta2 = (n, isSigner, isWritable) => ({ pubkey: key(n), isSigner, isWritable });
+  const meta = (n, isSigner, isWritable) => ({ pubkey: key(n), isSigner, isWritable });
   const sample = () => {
     const instructions = [0, 1, 2].map((n) => new TransactionInstruction2({
       programId: key(40 + (n >> 1)),
-      keys: Array.from({ length: 11 }, (_, i) => meta2((n * 7 + i) % 24, (n * 7 + i) % 24 === 3 || (n * 7 + i) % 24 === 4, (i * 5 + n) % 3 === 0)),
+      keys: Array.from({ length: 11 }, (_, i) => meta((n * 7 + i) % 24, (n * 7 + i) % 24 === 3 || (n * 7 + i) % 24 === 4, (i * 5 + n) % 3 === 0)),
       data: Buffer2.from(Array.from({ length: 5 + n * 20 }, (_, i) => i * 37 + n & 255))
     }));
     return { payerKey: key(30), recentBlockhash: key(31).toBase58(), instructions };
@@ -641,6 +952,7 @@ function messages({ PublicKey: PublicKey2, Message: Message2, MessageV0: Message
     [MessageV02, "compile", compileV0, () => [MessageV02, [{ ...sample(), addressLookupTableAccounts: tables() }]]],
     [MessageV02.prototype, "serialize", writeV0, () => [v0(), []]],
     [MessageV02, "deserialize", readV0, () => [MessageV02, [writeV0.call(v0())]]],
+    [AddressLookupTableAccount2, "deserialize", readTable, () => [AddressLookupTableAccount2, [Uint8Array.from({ length: 56 + 96 }, (_, i) => [1, 0, 0, 0][i] ?? (i === 21 ? 1 : i * 29 + 5 & 255))]]],
     ...typeof MessageV12 === "function" ? [[MessageV12, "deserialize", readV1, () => [MessageV12, [v1()]]]] : [],
     [Message2, "compile", compileLegacy, () => [Message2, [sample()]]],
     [Message2.prototype, "serialize", writeLegacy, () => [old(), []]],
@@ -659,26 +971,42 @@ var number = (value) => typeof value === "number" && value === value;
 var flag = (value) => typeof value === "boolean";
 var present = (value) => value !== void 0;
 var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var nullable = (check) => (value) => value === null || check(value);
-var optional = (check) => (value) => value === void 0 || check(value);
+var nullable = (check2) => (value) => value === null || check2(value);
+var optional = (check2) => (value) => value === void 0 || check2(value);
 var oneOf = (...values) => (value) => values.includes(value);
 var address = () => false;
 var base64 = () => false;
 var base58 = () => false;
 var notes = [];
 var fill = false;
-function pass(check, value, holder, field) {
-  if (check === address || check === base58) {
+function pass(check2, value, holder, field) {
+  if (check2 === address || check2 === base58) {
     if (typeof value !== "string") return false;
-  } else if (check === base64) {
+  } else if (check2 === base64) {
     if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== "string" || value[1] !== "base64") return false;
-  } else return check(value);
-  notes.push(holder, field, check);
+  } else if (check2 === accountList || check2 === infoList) {
+    if (!isAccountList(value, check2 === accountList)) return false;
+  } else return check2(value);
+  notes.push(holder, field, check2);
   return true;
 }
-var list = (check) => (value) => {
+function isAccountList(entries, keys2) {
+  if (!Array.isArray(entries)) return false;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (keys2 && !(isObject(entry) && typeof entry.pubkey === "string")) return false;
+    const info = keys2 ? entry.account : entry;
+    if (info === null && !keys2) continue;
+    if (!isObject(info)) return false;
+    const { data, executable, lamports, owner, rentEpoch } = info;
+    if (typeof owner !== "string" || typeof executable !== "boolean" || !number(lamports) || !number(rentEpoch)) return false;
+    if (!Array.isArray(data) || data.length !== 2 || typeof data[0] !== "string" || data[1] !== "base64") return false;
+  }
+  return true;
+}
+var list = (check2) => (value) => {
   if (!Array.isArray(value)) return false;
-  for (let i = 0; i < value.length; i++) if (!pass(check, value[i], value, i)) return false;
+  for (let i = 0; i < value.length; i++) if (!pass(check2, value[i], value, i)) return false;
   return true;
 };
 var numbers = (value) => {
@@ -686,7 +1014,7 @@ var numbers = (value) => {
   for (let i = 0; i < value.length; i++) if (!number(value[i])) return false;
   return true;
 };
-var table = (check) => (value) => isObject(value) && !Object.hasOwn(value, "__proto__") && Object.values(value).every(check);
+var table = (check2) => (value) => isObject(value) && !Object.hasOwn(value, "__proto__") && Object.values(value).every(check2);
 var shape = (fields) => {
   const names = Object.keys(fields);
   const checks = Object.values(fields);
@@ -711,15 +1039,17 @@ var parsedData = shape({ program: text, parsed: present, space: number });
 var parsedOnly = accountWith(parsedData);
 var parsedData64 = shape({ executable: flag, owner: address, lamports: number, data: base64, rentEpoch: number });
 var parsedAccount = (value) => Array.isArray(value?.data) ? parsedData64(value) : parsedOnly(value);
-var keyed = (check) => list(shape({ pubkey: address, account: check }));
+var keyed = (check2) => list(shape({ pubkey: address, account: check2 }));
+var accountList = keyed(account);
+var infoList = list(nullable(account));
 var signatures = list(shape({ signature: text, slot: number, err: problem, memo: nullable(text), blockTime: optional(nullable(number)) }));
 var lookups = list(shape({ accountKey: address, writableIndexes: numbers, readonlyIndexes: numbers }));
 var header = shape({ numRequiredSignatures: number, numReadonlySignedAccounts: number, numReadonlyUnsignedAccounts: number });
-var compiled = (data) => list(shape({ accounts: numbers, data, programIdIndex: number }));
+var compiled2 = (data) => list(shape({ accounts: numbers, data, programIdIndex: number }));
 var message = (data, more) => shape({
   accountKeys: list(address),
   header,
-  instructions: compiled(data),
+  instructions: compiled2(data),
   recentBlockhash: text,
   addressTableLookups: optional(lookups),
   ...more
@@ -730,28 +1060,29 @@ var rawInstruction = shape({ accounts: list(address), data: text, programId: add
 var parsedInstruction = shape({ parsed: present, program: text, programId: address });
 var eitherInstruction = (value) => isObject(value) && "accounts" in value !== "parsed" in value && ("accounts" in value ? rawInstruction : parsedInstruction)(value);
 var accountsTransaction = shape({ accountKeys: annotated, signatures: list(text) });
-var balances = optional(nullable(list(shape({
-  accountIndex: number,
-  mint: text,
-  owner: optional(text),
-  programId: optional(text),
-  uiTokenAmount: shape({ amount: text, uiAmount: nullable(number), decimals: number, uiAmountString: optional(text) })
-}))));
-var metaWith = (instructions) => nullable(shape({
-  err: problem,
-  fee: number,
-  innerInstructions: optional(nullable(list(shape({ index: number, instructions })))),
-  preBalances: numbers,
-  postBalances: numbers,
-  logMessages: optional(nullable(list(text))),
-  preTokenBalances: balances,
-  postTokenBalances: balances,
-  loadedAddresses: optional(shape({ writable: list(address), readonly: list(address) })),
-  computeUnitsConsumed: optional(number),
-  costUnits: optional(number)
-}));
-var meta = metaWith(compiled(text));
-var parsedMeta = metaWith(list(eitherInstruction));
+function metaChecks(late) {
+  const balances = optional(nullable(list(shape({
+    accountIndex: number,
+    mint: text,
+    owner: optional(text),
+    ...late && { programId: optional(text) },
+    uiTokenAmount: shape({ amount: text, uiAmount: nullable(number), decimals: number, uiAmountString: optional(text) })
+  }))));
+  const metaWith = (instructions) => nullable(shape({
+    err: problem,
+    fee: number,
+    innerInstructions: optional(nullable(list(shape({ index: number, instructions })))),
+    preBalances: numbers,
+    postBalances: numbers,
+    logMessages: optional(nullable(list(text))),
+    preTokenBalances: balances,
+    postTokenBalances: balances,
+    loadedAddresses: optional(shape({ writable: list(address), readonly: list(address) })),
+    computeUnitsConsumed: optional(number),
+    ...late && { costUnits: optional(number) }
+  }));
+  return { meta: metaWith(compiled2(text)), parsedMeta: metaWith(list(eitherInstruction)) };
+}
 var voteAccounts = list(shape({
   votePubkey: text,
   nodePubkey: text,
@@ -773,24 +1104,26 @@ var simulationWith = (more) => withContext(shape({
   ...more
 }));
 var simulations = [simulationWith({ innerInstructions: optional(nullable(list(shape({ index: number, instructions: list(eitherInstruction) })))) }), simulationWith()];
-var rewards = optional(list(shape({
-  pubkey: text,
-  lamports: number,
-  postBalance: nullable(number),
-  rewardType: nullable(text),
-  commission: optional(nullable(number))
-})));
-var blockOf = (entry) => nullable(shape({
-  blockhash: text,
-  previousBlockhash: text,
-  parentSlot: number,
-  transactions: list(entry),
-  rewards,
-  blockTime: nullable(number),
-  blockHeight: nullable(number)
-}));
 var config = shape({ computeUnitLimit: nullable(number), heapSize: nullable(number), loadedAccountsDataSizeLimit: nullable(number), priorityFee: nullable(number) });
-function transactionChecks(hasV1) {
+function transactionChecks(hasV1, late, commission) {
+  const { meta, parsedMeta } = metaChecks(late);
+  const rewards = optional(list(shape({
+    pubkey: text,
+    lamports: number,
+    postBalance: nullable(number),
+    rewardType: nullable(text),
+    ...commission && { commission: optional(nullable(number)) }
+  })));
+  const blockOf = (entry) => nullable(shape({
+    blockhash: text,
+    previousBlockhash: text,
+    parentSlot: number,
+    transactions: list(entry),
+    rewards,
+    blockTime: nullable(number),
+    blockHeight: nullable(number)
+  }));
+  const complete = (check2) => late ? check2 : (value) => value?.meta !== null && check2(value);
   const version = optional(hasV1 ? oneOf(0, 1, "legacy") : oneOf(0, "legacy"));
   const configField = hasV1 ? { transactionConfig: optional(nullable(config)) } : null;
   const parsedTransaction = shape({
@@ -808,8 +1141,8 @@ function transactionChecks(hasV1) {
     return (value) => (value?.version === 0 ? v0 : value?.version === 1 ? v1 : legacy)(value);
   };
   const compiledEntry = byVersion();
-  const compiledSingle = nullable(byVersion(single));
-  const parsedSingle = nullable(shape({ ...single, ...parsedEntry }));
+  const compiledSingle = nullable(complete(byVersion(single)));
+  const parsedSingle = nullable(complete(shape({ ...single, ...parsedEntry })));
   const block = blockOf(compiledEntry);
   const parsedBlock = blockOf(shape(parsedEntry));
   const accountsBlock = blockOf(shape({ transaction: accountsTransaction, meta, version }));
@@ -870,18 +1203,45 @@ var samples = {
 };
 var sampleVotes = () => [{ votePubkey: KEY, nodePubkey: HASH, activatedStake: 1, epochVoteAccount: true, epochCredits: [[1, 2, 3]], commission: 4, lastVote: 5, rootSlot: null, extra: 6 }];
 var inContext = (value) => ({ context: { slot: 1, apiVersion: "a" }, value });
+var amount = shape({ amount: text, uiAmount: nullable(number), decimals: number, uiAmountString: optional(text) });
+var sampleAmount = () => ({ amount: "1", uiAmount: null, decimals: 0 });
+var one = (check2, sample) => () => ["plain", check2, () => JSON.parse(JSON.stringify(sample))];
+var oneInContext = (check2, sample) => one(withContext(check2), { context: { slot: 1, apiVersion: "a" }, value: sample });
+var smallKinds = {
+  getBalanceAndContext: oneInContext(number, 5),
+  getLatestBlockhashAndContext: oneInContext(shape({ blockhash: text, lastValidBlockHeight: number }), { blockhash: "a", lastValidBlockHeight: 1 }),
+  isBlockhashValid: oneInContext(flag, true),
+  getFeeForMessage: oneInContext(nullable(number), 5),
+  sendEncodedTransaction: one(text, "a"),
+  getTokenAccountBalance: oneInContext(amount, sampleAmount()),
+  getTokenSupply: oneInContext(amount, sampleAmount()),
+  getParsedAccountInfo: () => ["plain", withContext(nullable(parsedAccount)), () => inContext(samples.parsedAccounts()[0].account)],
+  getMinimumBalanceForRentExemption: one(number, 5),
+  getEpochInfo: one(shape({ epoch: number, slotIndex: number, slotsInEpoch: number, absoluteSlot: number, blockHeight: optional(number), transactionCount: optional(number) }), { epoch: 1, slotIndex: 2, slotsInEpoch: 3, absoluteSlot: 4 }),
+  getInflationRate: one(shape({ total: number, validator: number, foundation: number, epoch: number }), { total: 1, validator: 2, foundation: 3, epoch: 4 }),
+  getSlot: one(number, 5),
+  getSlotLeader: one(text, "a"),
+  getSlotLeaders: () => ["plain", list(address), () => [KEY, HASH]],
+  getBlockTime: one(nullable(number), 5),
+  getTransactionCount: one(number, 5),
+  getFirstAvailableBlock: one(number, 5),
+  getMinimumLedgerSlot: one(number, 5),
+  getGenesisHash: one(text, "a"),
+  requestAirdrop: one(text, "a")
+};
 var blockSignatures = shape({ blockhash: text, previousBlockhash: text, parentSlot: number, signatures: list(text), blockTime: nullable(number) });
 var sampleBlockSignatures = () => ({ blockhash: HASH, previousBlockhash: KEY, parentSlot: 1, signatures: ["a"], blockTime: null });
 var kindsFor = (hasV1, { compiledSingle, parsedSingle, block, parsedBlock, accountsBlock }) => ({
+  ...smallKinds,
   getProgramAccounts: (_, options) => {
     if (options?.encoding !== void 0 && options.encoding !== "base64") return void 0;
-    return options?.withContext === true ? ["context", withContext(keyed(account)), () => inContext(samples.accounts())] : ["plain", keyed(account), samples.accounts];
+    return options?.withContext === true ? ["context", withContext(accountList), () => inContext(samples.accounts())] : ["plain", accountList, samples.accounts];
   },
   getParsedProgramAccounts: () => ["plain", keyed(parsedAccount), samples.parsedAccounts],
   getAccountInfoAndContext: () => ["plain", withContext(nullable(account)), () => inContext(samples.accounts()[0].account)],
-  getMultipleAccountsInfoAndContext: () => ["plain", withContext(list(nullable(account))), () => inContext([null, samples.accounts()[0].account])],
+  getMultipleAccountsInfoAndContext: () => ["plain", withContext(infoList), () => inContext([null, samples.accounts()[0].account])],
   getMultipleParsedAccounts: () => ["plain", withContext(list(nullable(parsedAccount))), () => inContext([null, ...samples.parsedAccounts().map((entry) => entry.account)])],
-  getTokenAccountsByOwner: () => ["plain", withContext(keyed(account)), () => inContext(samples.accounts())],
+  getTokenAccountsByOwner: () => ["plain", withContext(accountList), () => inContext(samples.accounts())],
   getParsedTokenAccountsByOwner: () => ["plain", withContext(keyed(parsedOnly)), () => inContext(samples.parsedAccounts().slice(0, 1))],
   getSignaturesForAddress: () => ["plain", signatures, () => [{ signature: "a", slot: 1, err: null, memo: null }, { signature: "b", slot: 2, err: { a: 1 }, memo: "c", blockTime: 3, confirmationStatus: "finalized" }]],
   getTransaction: () => ["plain", compiledSingle, () => ({ slot: 1, ...samples.entries()[0] }), build],
@@ -948,17 +1308,44 @@ function buildAll(result, web3) {
 function replies(web3, isSame2) {
   const { PublicKey: PublicKey2, Connection: Connection2 } = web3;
   const { constructor: Buffer2 } = new PublicKey2(new Uint8Array(32)).toBuffer();
-  function accept(check, value, fills) {
+  const keyFrom = keyMaker(PublicKey2);
+  function readAccounts(entries, keys2) {
+    const owners = /* @__PURE__ */ new Map();
+    let last;
+    for (const entry of entries) {
+      const owner = (keys2 ? entry.account : entry)?.owner;
+      if (owner !== void 0 && owner !== last) owners.set(last = owner, void 0);
+    }
+    const names = [...owners.keys()];
+    const ownerBytes = (0, import_blood582.decodeMany)(names, 32);
+    names.forEach((name, i) => owners.set(name, keyFrom(ownerBytes, i * 32)));
+    const bytes = keys2 ? (0, import_blood582.decodeMany)(entries.map((entry) => entry.pubkey), 32) : void 0;
+    return () => {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const info = keys2 ? entry.account : entry;
+        if (info === null) continue;
+        info.data = Buffer2.from(info.data[0], "base64");
+        info.owner = new PublicKey2(owners.get(info.owner));
+        if (keys2) entry.pubkey = keyFrom(bytes, i * 32);
+      }
+    };
+  }
+  function accept(check2, value, fills) {
     notes = [];
     fill = fills;
     try {
       const holder = { value };
-      if (!pass(check, value, holder, "value")) return false;
+      if (!pass(check2, value, holder, "value")) return false;
+      if (notes.length === 3 && (notes[2] === accountList || notes[2] === infoList)) {
+        readAccounts(notes[0][notes[1]], notes[2] === accountList)();
+        return true;
+      }
       const known = /* @__PURE__ */ new Map();
       for (let i = 0; i < notes.length; i += 3) if (notes[i + 2] === address) known.set(notes[i][notes[i + 1]], void 0);
       const texts = [...known.keys()];
       const bytes = (0, import_blood582.decodeMany)(texts, 32);
-      texts.forEach((name, i) => known.set(name, new PublicKey2(bytes.subarray(i * 32, i * 32 + 32))));
+      texts.forEach((name, i) => known.set(name, keyFrom(bytes, i * 32)));
       const made2 = new Array(notes.length / 3);
       for (let i = 0; i < notes.length; i += 3) {
         const old = notes[i][notes[i + 1]];
@@ -973,29 +1360,30 @@ function replies(web3, isSame2) {
       notes = [];
     }
   }
-  function read(reply, check, finish, fills) {
+  function read(reply, check2, finish2, fills) {
     if (!isObject(reply) || reply.jsonrpc !== "2.0" || typeof reply.id !== "string" || reply.result === void 0 || "error" in reply) return void 0;
-    if (!accept(check, reply.result, fills)) return void 0;
-    return finish ? finish(reply.result, web3) : reply.result;
+    if (!accept(check2, reply.result, fills)) return void 0;
+    return finish2 ? finish2(reply.result, web3) : reply.result;
   }
   const replyOf = (result) => ({ jsonrpc: "2.0", id: "a", result });
   const answering = (connection, name, answer) => Object.create(connection, { [name]: { value: answer } });
   const hasV1 = typeof web3.MessageV1 === "function";
-  const kinds = kindsFor(hasV1, transactionChecks(hasV1));
-  const methods = Object.entries(kinds).map(([name, kindOf]) => [Connection2.prototype, name, (own) => {
+  const versions = [transactionChecks(hasV1, true, true), transactionChecks(hasV1, false, true), transactionChecks(hasV1, false, false)];
+  const kinds = kindsFor(hasV1, Object.fromEntries(Object.keys(versions[0]).map((name) => [name, versions.map((checks) => checks[name])])));
+  const methods = Object.entries(kinds).map(([name, kindOf]) => [Connection2.prototype, name, (own, compare2) => {
     const modes = /* @__PURE__ */ new Map();
     const isBatch = name.endsWith("Transactions");
     const channel = isBatch ? "_rpcBatchRequest" : "_rpcRequest";
-    const readAll = (reply, check, finish, fills) => {
-      if (!isBatch) return read(reply, check, finish, fills);
-      const made2 = Array.isArray(reply) ? reply.map((one) => read(one, check, finish, fills)) : [void 0];
+    const readAll = (reply, check2, finish2, fills) => {
+      if (!isBatch) return read(reply, check2, finish2, fills);
+      const made2 = Array.isArray(reply) ? reply.map((one2) => read(one2, check2, finish2, fills)) : [void 0];
       return made2.includes(void 0) ? void 0 : made2;
     };
     const wrap2 = (result) => isBatch ? [replyOf(result)] : replyOf(result);
     return async function(...args) {
       const kind = kindOf(...args);
       if (kind === void 0 || modes.get(kind[0]) === null || this._buildArgs !== Connection2.prototype._buildArgs) return own.apply(this, args);
-      const [id, checks, sample, finish] = kind;
+      const [id, checks, sample, finish2] = kind;
       if (!modes.has(id)) {
         let expected;
         try {
@@ -1003,30 +1391,37 @@ function replies(web3, isSame2) {
         } catch {
           return own.apply(this, args);
         }
-        const options = [checks].flat().flatMap((check2) => [{ check: check2, fills: false }, { check: check2, fills: true }]);
-        modes.set(id, options.find(({ check: check2, fills: fills2 }) => isSame2(expected, readAll(wrap2(sample()), check2, finish, fills2))) ?? null);
+        const options = [checks].flat().flatMap((check3) => [{ check: check3, fills: false }, { check: check3, fills: true }]);
+        modes.set(id, options.find(({ check: check3, fills: fills2 }) => isSame2(expected, readAll(wrap2(sample()), check3, finish2, fills2))) ?? null);
         if (modes.get(id) === null) return own.apply(this, args);
       }
-      const { check, fills } = modes.get(id);
+      const { check: check2, fills } = modes.get(id);
       const done = {};
       try {
         return await own.apply(answering(this, channel, async (...request) => {
           const reply = await this[channel](...request);
-          const result = readAll(reply, check, finish, fills);
+          const copy = copyOf(reply);
+          const result = readAll(copy ?? reply, check2, finish2, fills);
           if (result === void 0) return reply;
           done.result = result;
+          done.compared = copy !== void 0;
+          if (done.compared) return reply;
           throw done;
-        }), args);
+        }), args).then((value) => {
+          if (done.compared) compare2({ value: done.result }, { value });
+          return value;
+        });
       } catch (error) {
         if (error === done) return done.result;
+        if (done.compared) compare2({ value: done.result }, { error });
         throw error;
       }
     };
   }]);
-  const live = Object.entries(updates).map(([name, [check, passOn, sample]]) => [Connection2.prototype, name, (own) => {
+  const live = Object.entries(updates).map(([name, [check2, passOn, sample]]) => [Connection2.prototype, name, (own, compare2) => {
     let mode;
     const run = (connection, update, fills) => {
-      if (!accept(check, update, fills)) return false;
+      if (!accept(check2, update, fills)) return false;
       const { subscription, result } = update;
       connection._handleServerNotification(subscription, [passOn(result.value), result.context]);
       return true;
@@ -1043,25 +1438,27 @@ function replies(web3, isSame2) {
         const expected = seen((target, made2) => own.call(target, made2));
         mode = [false, true].find((fills) => isSame2(expected, seen((target, made2) => run(target, made2, fills)))) ?? null;
       }
-      if (mode === null || !run(this, update, mode)) own.call(this, update);
+      const copy = mode === null ? void 0 : copyOf(update);
+      if (copy !== void 0) {
+        let mine;
+        const isRead = run({ _handleServerNotification: (...args) => {
+          mine = args;
+        } }, copy, mode);
+        const pass2 = (...args) => {
+          if (isRead) compare2({ value: mine }, { value: args });
+          this._handleServerNotification(...args);
+        };
+        own.call(Object.create(this, { _handleServerNotification: { value: pass2 } }), update);
+      } else if (mode === null || !run(this, update, mode)) own.call(this, update);
     };
   }]);
   return [...methods, ...live];
 }
 
-// js/same.js
-function isSame(a, b) {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
-  if (typeof a.toBase58 === "function") return a.toBase58() === b.toBase58();
-  if (a instanceof Map) return isSame([...a], [...b]);
-  const names = Object.keys(a);
-  return names.length === Object.keys(b).length && names.every((name) => Object.hasOwn(b, name) && isSame(a[name], b[name]));
-}
-
 // js/index.js
 var WEB3 = {
   // MessageV1 is missing in older versions
+  AddressLookupTableAccount: web3js.AddressLookupTableAccount,
   Connection: web3js.Connection,
   Keypair: web3js.Keypair,
   Message: web3js.Message,
@@ -1098,18 +1495,25 @@ function checked(own, fast, sample) {
   };
 }
 function textOf(own) {
+  const scratch = new Uint8Array(32);
   const numbers2 = new Array(1024);
   const texts = new Array(1024);
   return function toBase58() {
     const number2 = this._bn;
     const slot = number2?.words?.[0] & 1023;
     if (numbers2[slot] === number2 && number2 !== void 0) return texts[slot];
-    const bytes = this.toBuffer();
-    if (bytes.length !== 32) return own.call(this);
-    const text2 = (0, import_blood583.encode)(bytes);
+    if (number2 === void 0 || !writeKey(this, scratch, 0)) return own.call(this);
+    const text2 = (0, import_blood583.encode)(scratch);
     numbers2[slot] = number2;
     texts[slot] = text2;
     return text2;
+  };
+}
+function bytesOf(PublicKey2) {
+  const { constructor: Buffer2 } = new PublicKey2(new Uint8Array(32)).toBuffer();
+  return (own) => function toBuffer() {
+    const bytes = Buffer2.allocUnsafe(32);
+    return this._bn && writeKey(this, bytes, 0) ? bytes : own.call(this);
   };
 }
 function sharedBase58(web3Key) {
@@ -1157,36 +1561,59 @@ function base582(copy) {
     }]
   ];
 }
+function isVersion1({ PublicKey: Key, Connection: Connection2 }) {
+  try {
+    return typeof Connection2 === "function" && Array.isArray(new Key(new Uint8Array(32).fill(5))._bn.words);
+  } catch {
+    return false;
+  }
+}
 function patch(web3 = WEB3) {
   const { PublicKey: key } = web3;
-  if (typeof key?.prototype?.toBase58 !== "function" || typeof web3.Connection !== "function") throw new TypeError("Expected @solana/web3.js 1.x");
+  if (!isVersion1(web3)) throw new TypeError("Expected @solana/web3.js 1.x");
   if (patched.has(key)) return active(web3);
   const undo = [];
-  const put = (target, name, value) => {
-    const old = Object.getOwnPropertyDescriptor(target, name);
-    Object.defineProperty(target, name, { ...old, value });
-    undo.push(() => Object.defineProperty(target, name, old));
+  const entries = [];
+  const labelOf = (target, name) => `${Object.keys(web3).find((one2) => web3[one2] === target || target !== void 0 && web3[one2]?.prototype === target) ?? "bs58"}.${name}`;
+  const note = (target, name, own, isReply) => {
+    const entry = entryOf({ target, name, label: labelOf(target, name), own, fast: target[name], isReply });
+    entries.push(entry);
+    return entry;
   };
-  const putAll = (list2) => {
-    for (const [target, name, make] of list2) if (typeof target?.[name] === "function" && Object.hasOwn(target, name)) put(target, name, make(target[name]));
+  const putAll = (list2, isReply = false) => {
+    for (const [target, name, make] of list2) {
+      if (typeof target?.[name] !== "function" || !Object.hasOwn(target, name)) continue;
+      const old = Object.getOwnPropertyDescriptor(target, name);
+      let entry;
+      Object.defineProperty(target, name, { ...old, value: make(target[name], (mine, theirs) => entry.compare(mine, theirs)) });
+      undo.push(() => Object.defineProperty(target, name, old));
+      entry = note(target, name, old.value, isReply);
+    }
   };
   const copy = sharedBase58(key);
   if (copy) putAll(base582(copy));
-  putAll([[key.prototype, "toBase58", textOf]]);
+  putAll([[key.prototype, "toBase58", textOf], [key.prototype, "toBuffer", bytesOf(key)]]);
   putAll(messages(web3).map(([target, name, fast, sample]) => [target, name, (own) => checked(own, fast, sample)]));
   putAll(keys(web3));
-  putAll(replies(web3, isSame));
-  patched.set(key, { undo, base58: copy !== void 0 });
+  putAll(replies(web3, isSame), true);
+  patched.set(key, { undo, entries, base58: copy !== void 0 });
+  const before = Object.getOwnPropertyDescriptors(key);
   (0, import_blood_pda.patch)(key);
+  for (const name of Object.keys(before)) if (typeof before[name].value === "function" && key[name] !== before[name].value) note(key, name, before[name].value);
+  entries.forEach((entry) => entry.update());
   return active(web3);
 }
 function unpatch(web3 = WEB3) {
   const state = patched.get(web3.PublicKey);
   if (!state) return;
+  (0, import_blood_pda.unpatch)(web3.PublicKey);
   state.undo.reverse().forEach((put) => put());
   patched.delete(web3.PublicKey);
   forget();
-  (0, import_blood_pda.unpatch)(web3.PublicKey);
+}
+function check(options) {
+  setCheck(options);
+  for (const { entries } of patched.values()) entries.forEach((entry) => entry.update());
 }
 function active(web3 = WEB3) {
   const state = patched.get(web3.PublicKey);
@@ -1196,11 +1623,12 @@ function active(web3 = WEB3) {
     transactions: state !== void 0,
     // building, writing and reading them
     signing: state !== void 0 && available,
-    // keys, signing and signature checks: Node and Bun
+    // keys, signing and signature checks: Node, Bun and Deno
     addresses: (0, import_blood_pda.active)(web3.PublicKey),
     // program and token addresses
     base58: state !== void 0 && state.base58 && (0, import_blood583.engine)() === "wasm"
     // new PublicKey(text)
   };
 }
+checkFromEnvironment();
 patch();

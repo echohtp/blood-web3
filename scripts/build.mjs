@@ -1,10 +1,10 @@
-// Joins js/ into dist/index and dist/token, each as .js and .cjs. The packages it uses stay separate.
+// Joins js/ into dist/index, dist/token and dist/nacl, each as .js and .cjs. The packages it uses stay separate.
 import { copyFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
-for (const name of ['index', 'token']) {
+for (const name of ['index', 'token', 'nacl']) {
   for (const [format, end] of [['esm', 'js'], ['cjs', 'cjs']]) {
     const file = `dist/${name}.${end}`;
     await build({
