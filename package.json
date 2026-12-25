@@ -1,6 +1,6 @@
 {
   "name": "blood-web3",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "One import makes @solana/web3.js faster: big RPC replies, signing, addresses and building transactions. No calls to change.",
   "keywords": ["solana", "web3.js", "rpc", "getProgramAccounts", "transaction", "pda", "ed25519", "base58", "wasm", "webassembly", "blood", "fast"],
   "license": "MIT",

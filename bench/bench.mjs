@@ -34,7 +34,8 @@ fetch('/done', { method: 'POST', body: JSON.stringify(body) });`;
         else response.writeHead(404).end();
       });
       server.listen(0, '127.0.0.1', () => {
-        browser = spawn(path, ['--headless=new', '--no-first-run', `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/`], { stdio: 'ignore' });
+        // On a low battery Chrome runs JavaScript slower, web3.js more than WebAssembly. That would flatter blood-web3.
+        browser = spawn(path, ['--headless=new', '--no-first-run', '--js-flags=--no-battery-saver-mode', `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/`], { stdio: 'ignore' });
         browser.on('error', reject);
       });
       setTimeout(() => reject(new Error("Chrome did not answer in 90 seconds")), 90000).unref();

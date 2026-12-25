@@ -61,6 +61,7 @@ async function javascript({ check, ...list }) {
     for (let round = -4; round < 9; round++) {
       for (const kind of [0, 1]) {
         if (kind) patch(); else unpatch();
+        await job(0); // not timed: blood-web3 then also compares itself with web3.js, which an app does once
         const start = performance.now();
         for (let i = 0; i < count; i++) {
           const result = job(i);

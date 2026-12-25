@@ -44,28 +44,28 @@ The last five columns say how many times faster each call gets.
 
 |  | web3.js, Node 24 | with blood-web3 | Node 24 | Node 22 | Node 25 | Bun 1.3 | Chrome 159 |
 | --- | --: | --: | --: | --: | --: | --: | --: |
-| getProgramAccounts, 5,000 accounts | 214.4 ms | 5.6 ms | **38.1×** | 34.0× | 42.0× | 29.8× | 10.0× |
-| getBlock, 400 transactions | 141.7 ms | 7.0 ms | **20.1×** | 18.6× | 23.4× | 19.6× | 18.6× |
-| getSignaturesForAddress, 1,000 | 33.8 ms | 470 µs | **72.0×** | 67.6× | 80.3× | 28.7× | 66.5× |
-| getMultipleAccountsInfo, 100 | 3.1 ms | 173 µs | **17.9×** | 16.4× | 16.5× | 12.9× | 5.8× |
-| getLeaderSchedule, one epoch | 376.3 ms | 3.9 ms | **95.7×** | 75.5× | 90.1× | 29.2× | 91.8× |
-| getVoteAccounts, 1,030 | 29.8 ms | 902 µs | **33.0×** | 28.4× | 28.1× | 23.1× | 39.5× |
-| getSignatureStatuses, 256 | 12.6 ms | 228 µs | **55.5×** | 51.3× | 60.5× | 29.2× | 49.0× |
-| build, sign, serialize a swap (v0) | 725 µs | 47.2 µs | **15.4×** | 14.4× | 13.8× | 23.5× | 5.1× |
-| build, sign, serialize a swap (legacy) | 5.5 ms | 68.9 µs | **80.3×** | 77.0× | 75.3× | 104.9× | 11.6× |
-| build, sign, serialize a transfer (legacy) | 1.7 ms | 45.6 µs | **36.6×** | 34.6× | 34.0× | 37.9× | 1.3× |
-| simulateTransaction, 80 log lines | 193 µs | 20.9 µs | **9.3×** | 6.7× | 8.9× | 8.8× | 9.3× |
-| VersionedTransaction.deserialize | 58.0 µs | 8.2 µs | **7.1×** | 6.7× | 7.4× | 8.8× | 7.6× |
-| VersionedTransaction.deserialize, version 1 | 21.9 µs | 8.9 µs | **2.5×** | 2.5× | 2.6× | 3.0× | 2.6× |
-| Transaction.from | 416 µs | 25.2 µs | **16.5×** | 15.9× | 17.4× | 16.4× | 18.1× |
-| getAssociatedTokenAddressSync | 228 µs | 8.4 µs | **27.1×** | 26.8× | 26.3× | 15.8× | 5.6× |
-| AccountLayout.decode, 5,000 token accounts | 12.1 ms | 3.6 ms | **3.3×** | 3.1× | 3.3× | 3.9× | 4.8× |
-| Keypair.generate | 138 µs | 44.8 µs | **3.1×** | 2.4× | 2.6× | 6.5× | same |
-| Keypair.fromSecretKey | 137 µs | 45.2 µs | **3.0×** | 2.6× | 2.6× | 6.4× | same |
-| tweetnacl, sign a message | 1.4 ms | 74.6 µs | **19.0×** | 16.9× | 26.4× | 71.8× | same |
-| tweetnacl, check a signature | 2.8 ms | 88.2 µs | **32.3×** | 30.6× | 48.3× | 95.3× | same |
-| new PublicKey(text) | 1.8 µs | 0.5 µs | **3.7×** | 3.8× | 3.6× | 6.4× | 2.6× |
-| publicKey.toBase58() | 2.8 µs | 0.3 µs | **7.9×** | 7.6× | 7.3× | 8.8× | 9.1× |
+| getProgramAccounts, 5,000 accounts | 214.1 ms | 5.6 ms | **38.3×** | 34.7× | 40.9× | 30.2× | 10.1× |
+| getBlock, 400 transactions | 135.4 ms | 6.5 ms | **21.0×** | 18.6× | 24.8× | 22.2× | 20.4× |
+| getSignaturesForAddress, 1,000 | 32.9 ms | 376 µs | **87.5×** | 84.4× | 100.3× | 37.2× | 66.0× |
+| getMultipleAccountsInfo, 100 | 3.0 ms | 98.3 µs | **30.3×** | 26.9× | 28.7× | 20.7× | 7.3× |
+| getLeaderSchedule, one epoch | 365.8 ms | 3.6 ms | **101.3×** | 78.2× | 95.7× | 29.3× | 99.2× |
+| getVoteAccounts, 1,030 | 28.0 ms | 841 µs | **33.3×** | 32.3× | 30.8× | 26.1× | 46.0× |
+| getSignatureStatuses, 256 | 12.2 ms | 99.6 µs | **122.6×** | 121.9× | 140.5× | 53.8× | 48.0× |
+| build, sign, serialize a swap (v0) | 715 µs | 40.6 µs | **17.6×** | 18.0× | 16.3× | 30.6× | 5.4× |
+| build, sign, serialize a swap (legacy) | 5.5 ms | 69.5 µs | **78.6×** | 77.7× | 75.0× | 109.5× | 10.9× |
+| build, sign, serialize a transfer (legacy) | 1.7 ms | 36.4 µs | **46.1×** | 43.7× | 41.6× | 54.7× | 1.3× |
+| simulateTransaction, 80 log lines | 183 µs | 13.4 µs | **13.7×** | 9.2× | 14.0× | 11.8× | 12.2× |
+| VersionedTransaction.deserialize | 58.9 µs | 3.7 µs | **16.1×** | 14.2× | 19.4× | 16.4× | 17.0× |
+| VersionedTransaction.deserialize, version 1 | 21.5 µs | 3.4 µs | **6.4×** | 5.8× | 7.9× | 7.2× | 6.3× |
+| Transaction.from | 407 µs | 21.5 µs | **18.9×** | 18.0× | 20.5× | 19.5× | 20.0× |
+| getAssociatedTokenAddressSync | 258 µs | 10.1 µs | **25.5×** | 27.1× | 26.9× | 14.9× | 6.3× |
+| AccountLayout.decode, 5,000 token accounts | 12.2 ms | 3.6 ms | **3.3×** | 2.5× | 3.1× | 4.3× | 4.8× |
+| Keypair.generate | 140 µs | 44.5 µs | **3.2×** | 2.6× | 2.6× | 6.8× | same |
+| Keypair.fromSecretKey | 138 µs | 43.4 µs | **3.2×** | 2.8× | 2.7× | 6.8× | same |
+| tweetnacl, sign a message | 1.4 ms | 72.4 µs | **19.0×** | 17.4× | 26.5× | 70.9× | same |
+| tweetnacl, check a signature | 2.8 ms | 86.0 µs | **32.1×** | 31.2× | 49.6× | 98.3× | same |
+| new PublicKey(text) | 1.8 µs | 0.5 µs | **3.7×** | 3.6× | 3.5× | 6.5× | 2.6× |
+| publicKey.toBase58() | 2.8 µs | 0.2 µs | **12.8×** | 12.0× | 10.7× | 18.5× | 12.8× |
 
 Apple M2 Max, web3.js 1.99.0, 2026-12-25.
 
@@ -83,20 +83,20 @@ The same data, read and built with the official Rust crates.
 
 |  | web3.js | with blood-web3 | Rust |
 | --- | --: | --: | --: |
-| load 5,000 accounts | 213.1 ms | 5.3 ms | 7.4 ms |
-| read a real mainnet block | 236.7 ms | 11.1 ms | 8.6 ms |
-| read 1,000 signatures | 33.6 ms | 468 µs | 425 µs |
-| read 100 accounts | 3.0 ms | 177 µs | 126 µs |
-| build, sign, serialize a swap (v0) | 710 µs | 43.3 µs | 15.7 µs |
-| build, sign, serialize a swap (legacy) | 5.5 ms | 68.3 µs | 14.8 µs |
-| read a v0 transaction from bytes | 58.3 µs | 6.2 µs | 0.2 µs |
-| find one token address | 235 µs | 9.0 µs | 2.6 µs |
+| load 5,000 accounts | 207.3 ms | 5.2 ms | 7.7 ms |
+| read a real mainnet block | 231.1 ms | 11.1 ms | 8.4 ms |
+| read 1,000 signatures | 32.8 ms | 365 µs | 424 µs |
+| read 100 accounts | 3.0 ms | 100 µs | 125 µs |
+| build, sign, serialize a swap (v0) | 708 µs | 39.5 µs | 15.5 µs |
+| build, sign, serialize a swap (legacy) | 5.4 ms | 62.0 µs | 14.7 µs |
+| read a v0 transaction from bytes | 57.3 µs | 3.9 µs | 0.2 µs |
+| find one token address | 244 µs | 9.0 µs | 2.6 µs |
 
 Apple M2 Max, Node 24, solana-rpc-client 4.5.2, 2026-12-25.
 
 <!-- /rust -->
 
-Loading 5,000 accounts takes less time than with Rust's official client, 1,000 signatures about a tenth more, and a block about a third more. Building and signing a swap is still 3 to 5 times faster in Rust, and reading a single transaction about 30 times. To repeat it: `node bench/rust/data.mjs`, then `node bench/rust/run.mjs`.
+Loading 5,000 accounts, 100 accounts or 1,000 signatures takes less time than with Rust's official client. A block takes about a third more. Building and signing a swap is still 3 to 4 times faster in Rust, and reading a single transaction about 20 times. To repeat it: `node bench/rust/data.mjs`, then `node bench/rust/run.mjs`.
 
 ## What gets faster, and how
 

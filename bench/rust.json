@@ -6,44 +6,44 @@
   "unit": "microseconds per call, median of three runs of nine rounds",
   "jobs": {
     "load 5,000 accounts": {
-      "before": 213090.08,
-      "after": 5274.67,
-      "rust": 7445.42
+      "before": 207285.17,
+      "after": 5153.62,
+      "rust": 7661.25
     },
     "read a real mainnet block": {
-      "before": 236726.29,
-      "after": 11108.83,
-      "rust": 8599.21
+      "before": 231132.38,
+      "after": 11145.96,
+      "rust": 8398.25
     },
     "read 1,000 signatures": {
-      "before": 33586.25,
-      "after": 468.37,
-      "rust": 424.58
+      "before": 32763.38,
+      "after": 365.25,
+      "rust": 423.83
     },
     "read 100 accounts": {
-      "before": 3037.42,
-      "after": 177.29,
-      "rust": 126.46
+      "before": 2960.12,
+      "after": 100.42,
+      "rust": 125.29
     },
     "build, sign, serialize a swap (v0)": {
-      "before": 709.52,
-      "after": 43.34,
-      "rust": 15.65
+      "before": 708.34,
+      "after": 39.49,
+      "rust": 15.48
     },
     "build, sign, serialize a swap (legacy)": {
-      "before": 5481.41,
-      "after": 68.35,
-      "rust": 14.83
+      "before": 5445.24,
+      "after": 62.02,
+      "rust": 14.65
     },
     "read a v0 transaction from bytes": {
-      "before": 58.29,
-      "after": 6.18,
-      "rust": 0.19
+      "before": 57.32,
+      "after": 3.87,
+      "rust": 0.2
     },
     "find one token address": {
-      "before": 235.42,
-      "after": 9.02,
-      "rust": 2.59
+      "before": 244.28,
+      "after": 9.03,
+      "rust": 2.58
     }
   }
 }

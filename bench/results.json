@@ -9,92 +9,92 @@
       "version": "25.9.0",
       "jobs": {
         "getProgramAccounts, 5,000 accounts": {
-          "before": 236517.88,
-          "after": 5627.96
+          "before": 226848.71,
+          "after": 5545.21
         },
         "getBlock, 400 transactions": {
-          "before": 149032.79,
-          "after": 6358.5
+          "before": 143332.25,
+          "after": 5784.08
         },
         "getSignaturesForAddress, 1,000": {
-          "before": 39814.25,
-          "after": 495.67
+          "before": 38762.54,
+          "after": 386.29
         },
         "getMultipleAccountsInfo, 100": {
-          "before": 3353,
-          "after": 202.79
+          "before": 3232.83,
+          "after": 112.71
         },
         "getLeaderSchedule, one epoch": {
-          "before": 363909.58,
-          "after": 4039.54
+          "before": 359737.92,
+          "after": 3760.67
         },
         "getVoteAccounts, 1,030": {
-          "before": 28567.71,
-          "after": 1018.29
+          "before": 29044.29,
+          "after": 942
         },
         "getSignatureStatuses, 256": {
-          "before": 14916.71,
-          "after": 246.75
+          "before": 14996.88,
+          "after": 106.71
         },
         "build, sign, serialize a swap (v0)": {
-          "before": 732.46,
-          "after": 53.17
+          "before": 730.9,
+          "after": 44.95
         },
         "build, sign, serialize a swap (legacy)": {
-          "before": 5542.6,
-          "after": 73.62
+          "before": 5495.98,
+          "after": 73.26
         },
         "build, sign, serialize a transfer (legacy)": {
-          "before": 1667.13,
-          "after": 49.04
+          "before": 1720.84,
+          "after": 41.35
         },
         "simulateTransaction, 80 log lines": {
-          "before": 196.69,
-          "after": 22.11
+          "before": 190.61,
+          "after": 13.59
         },
         "VersionedTransaction.deserialize": {
-          "before": 60.09,
-          "after": 8.13
+          "before": 58.89,
+          "after": 3.03
         },
         "VersionedTransaction.deserialize, version 1": {
-          "before": 22.74,
-          "after": 8.69
+          "before": 22.01,
+          "after": 2.79
         },
         "Transaction.from": {
-          "before": 413.51,
-          "after": 23.82
+          "before": 424.98,
+          "after": 20.69
         },
         "getAssociatedTokenAddressSync": {
-          "before": 250.6,
-          "after": 9.53
+          "before": 245.5,
+          "after": 9.11
         },
         "AccountLayout.decode, 5,000 token accounts": {
-          "before": 12533.75,
-          "after": 3845.08
+          "before": 11910.46,
+          "after": 3800.88
         },
         "Keypair.generate": {
-          "before": 150.43,
-          "after": 58.94
+          "before": 149.22,
+          "after": 56.94
         },
         "Keypair.fromSecretKey": {
-          "before": 140.54,
-          "after": 53.59
+          "before": 144.25,
+          "after": 52.61
         },
         "tweetnacl, sign a message": {
-          "before": 2285.25,
-          "after": 86.55
+          "before": 2253.83,
+          "after": 84.94
         },
         "tweetnacl, check a signature": {
-          "before": 4548.29,
-          "after": 94.25
+          "before": 4455.22,
+          "after": 89.91
         },
         "new PublicKey(text)": {
-          "before": 1.78,
-          "after": 0.5
+          "before": 1.71,
+          "after": 0.49
         },
         "publicKey.toBase58()": {
-          "before": 2.76,
-          "after": 0.38
+          "before": 2.77,
+          "after": 0.26
         }
       }
     },
@@ -103,92 +103,92 @@
       "version": "24.13.0",
       "jobs": {
         "getProgramAccounts, 5,000 accounts": {
-          "before": 214383,
-          "after": 5622.92
+          "before": 214128.46,
+          "after": 5595
         },
         "getBlock, 400 transactions": {
-          "before": 141691.37,
-          "after": 7046.46
+          "before": 135410.71,
+          "after": 6460.38
         },
         "getSignaturesForAddress, 1,000": {
-          "before": 33825.63,
-          "after": 469.71
+          "before": 32868.67,
+          "after": 375.67
         },
         "getMultipleAccountsInfo, 100": {
-          "before": 3090.08,
-          "after": 172.63
+          "before": 2976.5,
+          "after": 98.25
         },
         "getLeaderSchedule, one epoch": {
-          "before": 376330.46,
-          "after": 3934.04
+          "before": 365821.67,
+          "after": 3612.87
         },
         "getVoteAccounts, 1,030": {
-          "before": 29757.79,
-          "after": 902.12
+          "before": 28044.71,
+          "after": 841.08
         },
         "getSignatureStatuses, 256": {
-          "before": 12637.17,
-          "after": 227.58
+          "before": 12210.79,
+          "after": 99.58
         },
         "build, sign, serialize a swap (v0)": {
-          "before": 724.91,
-          "after": 47.17
+          "before": 715.16,
+          "after": 40.58
         },
         "build, sign, serialize a swap (legacy)": {
-          "before": 5536.16,
-          "after": 68.94
+          "before": 5464.42,
+          "after": 69.55
         },
         "build, sign, serialize a transfer (legacy)": {
-          "before": 1671.55,
-          "after": 45.64
+          "before": 1678.21,
+          "after": 36.37
         },
         "simulateTransaction, 80 log lines": {
-          "before": 193.29,
-          "after": 20.89
+          "before": 183.39,
+          "after": 13.36
         },
         "VersionedTransaction.deserialize": {
-          "before": 57.99,
-          "after": 8.22
+          "before": 58.91,
+          "after": 3.66
         },
         "VersionedTransaction.deserialize, version 1": {
-          "before": 21.95,
-          "after": 8.86
+          "before": 21.53,
+          "after": 3.36
         },
         "Transaction.from": {
-          "before": 416.26,
-          "after": 25.19
+          "before": 406.58,
+          "after": 21.48
         },
         "getAssociatedTokenAddressSync": {
-          "before": 227.76,
-          "after": 8.41
+          "before": 258.02,
+          "after": 10.12
         },
         "AccountLayout.decode, 5,000 token accounts": {
-          "before": 12069.88,
-          "after": 3643.58
+          "before": 12192.33,
+          "after": 3640.63
         },
         "Keypair.generate": {
-          "before": 137.87,
-          "after": 44.81
+          "before": 140.2,
+          "after": 44.46
         },
         "Keypair.fromSecretKey": {
-          "before": 136.85,
-          "after": 45.24
+          "before": 138.14,
+          "after": 43.36
         },
         "tweetnacl, sign a message": {
-          "before": 1416.21,
-          "after": 74.56
+          "before": 1379.53,
+          "after": 72.42
         },
         "tweetnacl, check a signature": {
-          "before": 2847.39,
-          "after": 88.23
+          "before": 2763.44,
+          "after": 86.01
         },
         "new PublicKey(text)": {
-          "before": 1.8,
-          "after": 0.49
+          "before": 1.78,
+          "after": 0.48
         },
         "publicKey.toBase58()": {
-          "before": 2.77,
-          "after": 0.35
+          "before": 2.81,
+          "after": 0.22
         }
       }
     },
@@ -197,92 +197,92 @@
       "version": "22.23.4",
       "jobs": {
         "getProgramAccounts, 5,000 accounts": {
-          "before": 210278.29,
-          "after": 6180.21
+          "before": 203240.96,
+          "after": 5863.62
         },
         "getBlock, 400 transactions": {
-          "before": 140114.71,
-          "after": 7524.96
+          "before": 136210.5,
+          "after": 7325.33
         },
         "getSignaturesForAddress, 1,000": {
-          "before": 32799.04,
-          "after": 485.04
+          "before": 32158.63,
+          "after": 381.08
         },
         "getMultipleAccountsInfo, 100": {
-          "before": 3045.83,
-          "after": 185.63
+          "before": 2940.38,
+          "after": 109.38
         },
         "getLeaderSchedule, one epoch": {
-          "before": 364994.29,
-          "after": 4833.29
+          "before": 358679.13,
+          "after": 4589.29
         },
         "getVoteAccounts, 1,030": {
-          "before": 29055.58,
-          "after": 1023.17
+          "before": 28655.04,
+          "after": 887.62
         },
         "getSignatureStatuses, 256": {
-          "before": 12435.87,
-          "after": 242.46
+          "before": 12355.04,
+          "after": 101.33
         },
         "build, sign, serialize a swap (v0)": {
-          "before": 724.7,
-          "after": 50.27
+          "before": 731.21,
+          "after": 40.63
         },
         "build, sign, serialize a swap (legacy)": {
-          "before": 5467.11,
-          "after": 70.97
+          "before": 5391.74,
+          "after": 69.37
         },
         "build, sign, serialize a transfer (legacy)": {
-          "before": 1593.41,
-          "after": 46.04
+          "before": 1651.06,
+          "after": 37.82
         },
         "simulateTransaction, 80 log lines": {
-          "before": 194.09,
-          "after": 28.82
+          "before": 185.32,
+          "after": 20.06
         },
         "VersionedTransaction.deserialize": {
-          "before": 60.42,
-          "after": 9.08
+          "before": 60,
+          "after": 4.23
         },
         "VersionedTransaction.deserialize, version 1": {
-          "before": 24.35,
-          "after": 9.81
+          "before": 23.72,
+          "after": 4.08
         },
         "Transaction.from": {
-          "before": 419.51,
-          "after": 26.41
+          "before": 420.92,
+          "after": 23.33
         },
         "getAssociatedTokenAddressSync": {
-          "before": 218.59,
-          "after": 8.15
+          "before": 231.16,
+          "after": 8.54
         },
         "AccountLayout.decode, 5,000 token accounts": {
-          "before": 13212.75,
-          "after": 4259.33
+          "before": 12762.88,
+          "after": 5198.54
         },
         "Keypair.generate": {
-          "before": 132.66,
-          "after": 54.88
+          "before": 138.57,
+          "after": 52.92
         },
         "Keypair.fromSecretKey": {
-          "before": 132.98,
-          "after": 50.45
+          "before": 137.96,
+          "after": 48.95
         },
         "tweetnacl, sign a message": {
-          "before": 1362.59,
-          "after": 80.73
+          "before": 1341.82,
+          "after": 77.06
         },
         "tweetnacl, check a signature": {
-          "before": 2738.73,
-          "after": 89.62
+          "before": 2664.64,
+          "after": 85.34
         },
         "new PublicKey(text)": {
-          "before": 1.81,
-          "after": 0.48
+          "before": 1.74,
+          "after": 0.49
         },
         "publicKey.toBase58()": {
-          "before": 2.87,
-          "after": 0.38
+          "before": 2.77,
+          "after": 0.23
         }
       }
     },
@@ -291,71 +291,71 @@
       "version": "159.0.0.0",
       "jobs": {
         "getProgramAccounts, 5,000 accounts": {
-          "before": 145700,
-          "after": 14500
+          "before": 140700,
+          "after": 13900
         },
         "getBlock, 400 transactions": {
-          "before": 103900,
-          "after": 5600
+          "before": 101800,
+          "after": 5000
         },
         "getSignaturesForAddress, 1,000": {
-          "before": 13300,
+          "before": 13200,
           "after": 200
         },
         "getMultipleAccountsInfo, 100": {
-          "before": 2300,
-          "after": 400
+          "before": 2200,
+          "after": 300
         },
         "getLeaderSchedule, one epoch": {
-          "before": 302900,
-          "after": 3300
+          "before": 297700,
+          "after": 3000
         },
         "getVoteAccounts, 1,030": {
-          "before": 23700,
-          "after": 600
+          "before": 23000,
+          "after": 500
         },
         "getSignatureStatuses, 256": {
-          "before": 4900,
+          "before": 4800,
           "after": 100
         },
         "build, sign, serialize a swap (v0)": {
-          "before": 661,
-          "after": 130
+          "before": 634,
+          "after": 117
         },
         "build, sign, serialize a swap (legacy)": {
-          "before": 4902,
-          "after": 422
+          "before": 4530,
+          "after": 416
         },
         "build, sign, serialize a transfer (legacy)": {
-          "before": 478,
-          "after": 378
+          "before": 458,
+          "after": 354
         },
         "simulateTransaction, 80 log lines": {
-          "before": 214,
-          "after": 23
+          "before": 208,
+          "after": 17
         },
         "VersionedTransaction.deserialize": {
-          "before": 53,
-          "after": 7
+          "before": 51,
+          "after": 3
         },
         "VersionedTransaction.deserialize, version 1": {
-          "before": 21,
-          "after": 8
+          "before": 19,
+          "after": 3
         },
         "Transaction.from": {
-          "before": 452,
-          "after": 25
+          "before": 440,
+          "after": 22
         },
         "getAssociatedTokenAddressSync": {
-          "before": 56,
-          "after": 10
+          "before": 57,
+          "after": 9
         },
         "AccountLayout.decode, 5,000 token accounts": {
-          "before": 25900,
-          "after": 5400
+          "before": 26300,
+          "after": 5500
         },
         "Keypair.generate": {
-          "before": 44,
+          "before": 43,
           "after": 44
         },
         "Keypair.fromSecretKey": {
@@ -363,12 +363,12 @@
           "after": 43
         },
         "tweetnacl, sign a message": {
-          "before": 1982,
-          "after": 2007
+          "before": 1863,
+          "after": 1904
         },
         "tweetnacl, check a signature": {
-          "before": 3920,
-          "after": 3908
+          "before": 3796,
+          "after": 3780
         },
         "new PublicKey(text)": {
           "before": 1.85,
@@ -376,7 +376,7 @@
         },
         "publicKey.toBase58()": {
           "before": 3.2,
-          "after": 0.35
+          "after": 0.25
         }
       }
     },
@@ -385,92 +385,92 @@
       "version": "1.3.11",
       "jobs": {
         "getProgramAccounts, 5,000 accounts": {
-          "before": 137137.92,
-          "after": 4602.58
+          "before": 131234.54,
+          "after": 4346.5
         },
         "getBlock, 400 transactions": {
-          "before": 114797.96,
-          "after": 5844.46
+          "before": 113701,
+          "after": 5117.92
         },
         "getSignaturesForAddress, 1,000": {
-          "before": 10185.92,
-          "after": 355.5
+          "before": 11284.62,
+          "after": 303.17
         },
         "getMultipleAccountsInfo, 100": {
-          "before": 1991.75,
-          "after": 154.83
+          "before": 2231.58,
+          "after": 108
         },
         "getLeaderSchedule, one epoch": {
-          "before": 228869.67,
-          "after": 7851
+          "before": 221171.33,
+          "after": 7556.25
         },
         "getVoteAccounts, 1,030": {
-          "before": 24198.92,
-          "after": 1047.83
+          "before": 23861.67,
+          "after": 915.96
         },
         "getSignatureStatuses, 256": {
-          "before": 4087.58,
-          "after": 139.87
+          "before": 3853.33,
+          "after": 71.62
         },
         "build, sign, serialize a swap (v0)": {
-          "before": 664.63,
-          "after": 28.24
+          "before": 652.36,
+          "after": 21.32
         },
         "build, sign, serialize a swap (legacy)": {
-          "before": 5208.95,
-          "after": 49.66
+          "before": 5119.55,
+          "after": 46.74
         },
         "build, sign, serialize a transfer (legacy)": {
-          "before": 1068.05,
-          "after": 28.17
+          "before": 1080.23,
+          "after": 19.76
         },
         "simulateTransaction, 80 log lines": {
-          "before": 163.74,
-          "after": 18.58
+          "before": 156.27,
+          "after": 13.19
         },
         "VersionedTransaction.deserialize": {
-          "before": 51.94,
-          "after": 5.92
+          "before": 50.2,
+          "after": 3.06
         },
         "VersionedTransaction.deserialize, version 1": {
-          "before": 20.22,
-          "after": 6.65
+          "before": 20.49,
+          "after": 2.85
         },
         "Transaction.from": {
-          "before": 447.29,
-          "after": 27.28
+          "before": 436.14,
+          "after": 22.4
         },
         "getAssociatedTokenAddressSync": {
-          "before": 127.54,
-          "after": 8.06
+          "before": 124.9,
+          "after": 8.41
         },
         "AccountLayout.decode, 5,000 token accounts": {
-          "before": 11736.38,
-          "after": 2974
+          "before": 11113.63,
+          "after": 2606.37
         },
         "Keypair.generate": {
-          "before": 86.05,
-          "after": 13.31
+          "before": 87.37,
+          "after": 12.91
         },
         "Keypair.fromSecretKey": {
-          "before": 85.14,
-          "after": 13.31
+          "before": 87.06,
+          "after": 12.8
         },
         "tweetnacl, sign a message": {
-          "before": 1784.56,
-          "after": 24.85
+          "before": 1732.4,
+          "after": 24.45
         },
         "tweetnacl, check a signature": {
-          "before": 3527.8,
-          "after": 37
+          "before": 3486.05,
+          "after": 35.48
         },
         "new PublicKey(text)": {
-          "before": 2.67,
-          "after": 0.42
+          "before": 2.68,
+          "after": 0.41
         },
         "publicKey.toBase58()": {
-          "before": 2.82,
-          "after": 0.32
+          "before": 2.78,
+          "after": 0.15
         }
       }
     }
