@@ -7,5 +7,5 @@ export declare function patch(nacl?: Nacl): boolean;
 export declare function unpatch(nacl?: Nacl): void;
 /** Is it on? */
 export declare function active(nacl?: Nacl): boolean;
-/** Lets go of the keys that are kept ready for the next signature. */
+/** Lets go of the keys that are kept ready for the next signature. The same as `forget` in `blood-web3`. */
 export declare function forget(): void;

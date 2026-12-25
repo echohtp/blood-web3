@@ -1,19 +1,19 @@
 import * as web3js from '@solana/web3.js';
-import { active as pdaActive, patch as patchPda, unpatch as unpatchPda } from 'blood-pda';
+import { patch as patchPda, unpatch as unpatchPda } from 'blood-pda';
 import { encode, decode, engine } from 'blood58';
 import bs58 from 'bs58';
-import { writeKey } from './bytes.js';
-import { checkFromEnvironment, entryOf, setCheck } from './check.js';
+import { isNoted, noteOf, writeKey } from './bytes.js';
+import { as, check, checkFromEnvironment, install } from './install.js';
 import { available, forget, keys } from './keys.js';
 import { messages } from './messages.js';
 import { replies } from './replies.js';
 import { isSame } from './same.js';
+import { shared } from './shared.js';
 
 const WEB3 = { // MessageV1 is missing in older versions
   AddressLookupTableAccount: web3js.AddressLookupTableAccount, Connection: web3js.Connection, Keypair: web3js.Keypair, Message: web3js.Message, MessageV0: web3js.MessageV0, MessageV1: web3js.MessageV1, PublicKey: web3js.PublicKey,
   Transaction: web3js.Transaction, TransactionInstruction: web3js.TransactionInstruction, VersionedMessage: web3js.VersionedMessage, VersionedTransaction: web3js.VersionedTransaction,
 };
-const patched = new Map(); // PublicKey class: { undo, entries, base58 }
 
 /** `fast` for the usual case, `own` for the rest. The first call compares both on a sample, and `own` stays if they differ. */
 function checked(own, fast, sample) {
@@ -31,8 +31,9 @@ function checked(own, fast, sample) {
       try {
         const [target, input] = sample();
         const [other, again] = sample();
-        const result = attempt(target, input);
-        trusted = result !== undefined && isSame(result, own.apply(other, again));
+        const result = as('fast', () => attempt(target, input)).value;
+        const expected = as('own', () => own.apply(other, again));
+        trusted = result !== undefined && 'value' in expected && isSame(result, expected.value);
       } catch {
         // stays off
       }
@@ -44,15 +45,14 @@ function checked(own, fast, sample) {
 /** Address to text, remembering the last few hundred. */
 function textOf(own) {
   const scratch = new Uint8Array(32);
-  const numbers = new Array(1024);
-  const texts = new Array(1024);
+  const notes = new Array(1024).fill(undefined);
+  const texts = new Array(1024).fill('');
   return function toBase58() {
-    const number = this._bn;
-    const slot = number?.words?.[0] & 1023; // eslint-disable-line no-unsafe-optional-chaining
-    if (numbers[slot] === number && number !== undefined) return texts[slot];
-    if (number === undefined || !writeKey(this, scratch, 0)) return own.call(this);
+    const slot = this._bn?.words?.[0] & 1023; // eslint-disable-line no-unsafe-optional-chaining
+    if (notes[slot] !== undefined && isNoted(notes[slot], this)) return texts[slot];
+    if (!this._bn || !writeKey(this, scratch, 0)) return own.call(this);
     const text = encode(scratch);
-    numbers[slot] = number;
+    notes[slot] = noteOf(this);
     texts[slot] = text;
     return text;
   };
@@ -112,13 +112,21 @@ function base58(copy) {
   ];
 }
 
-/** web3.js 2 and later work differently inside. */
-function isVersion1({ PublicKey: Key, Connection }) {
+/** All of web3.js 1.x? Version 2 and later work differently inside. */
+function isVersion1(web3) {
+  const { PublicKey: Key } = web3;
   try {
-    return typeof Connection === 'function' && Array.isArray(new Key(new Uint8Array(32).fill(5))._bn.words);
+    return Object.keys(WEB3).every((name) => name === 'MessageV1' || Boolean(web3[name])) && Array.isArray(new Key(new Uint8Array(32).fill(5))._bn.words);
   } catch {
     return false;
   }
+}
+
+/** The other version of this package (`import` or `require`) was here first. Our blood-pda has put itself on top of it. */
+function withoutPda(key, addresses) {
+  const before = [...addresses.keys()].map((name) => key[name]);
+  unpatchPda(key);
+  [...addresses].forEach(([name, value], i) => { if (key[name] !== before[i] && key[name] !== value) Object.defineProperty(key, name, { value }); });
 }
 
 /**
@@ -126,72 +134,75 @@ function isVersion1({ PublicKey: Key, Connection }) {
  * that are on, like `active`.
  */
 export function patch(web3 = WEB3) {
-  const { PublicKey: key } = web3;
   if (!isVersion1(web3)) throw new TypeError('Expected @solana/web3.js 1.x');
-  if (patched.has(key)) return active(web3);
+  const { PublicKey: key } = web3;
+  const known = shared.web3.get(key);
+  if (known) {
+    withoutPda(key, known.addresses);
+    return active(web3);
+  }
   const undo = [];
-  const entries = [];
-  const labelOf = (target, name) => `${Object.keys(web3).find((one) => web3[one] === target || (target !== undefined && web3[one]?.prototype === target)) ?? 'bs58'}.${name}`;
-  const note = (target, name, own, isReply) => {
-    const entry = entryOf({ target, name, label: labelOf(target, name), own, fast: target[name], isReply });
-    entries.push(entry);
-    return entry;
-  };
-  const putAll = (list, isReply = false) => {
-    for (const [target, name, make] of list) {
+  const putAll = (list, options) => {
+    for (const [target, name, make, more] of list) {
       if (typeof target?.[name] !== 'function' || !Object.hasOwn(target, name)) continue;
-      const old = Object.getOwnPropertyDescriptor(target, name);
-      let entry; // only needed once the function runs
-      Object.defineProperty(target, name, { ...old, value: make(target[name], (mine, theirs) => entry.compare(mine, theirs)) });
-      undo.push(() => Object.defineProperty(target, name, old));
-      entry = note(target, name, old.value, isReply);
+      const owner = Object.keys(web3).find((one) => web3[one] === target || web3[one]?.prototype === target);
+      undo.push(install(target, name, make, { label: `${owner ?? 'bs58'}.${name}`, ...options, ...more }));
     }
   };
 
-  const copy = sharedBase58(key);
-  if (copy) putAll(base58(copy));
-  putAll([[key.prototype, 'toBase58', textOf], [key.prototype, 'toBuffer', bytesOf(key)]]);
-  putAll(messages(web3).map(([target, name, fast, sample]) => [target, name, (own) => checked(own, fast, sample)]));
-  putAll(keys(web3));
-  putAll(replies(web3, isSame), true);
-  patched.set(key, { undo, entries, base58: copy !== undefined });
-  const before = Object.getOwnPropertyDescriptors(key);
-  patchPda(key);
-  for (const name of Object.keys(before)) if (typeof before[name].value === 'function' && key[name] !== before[name].value) note(key, name, before[name].value);
-  entries.forEach((entry) => entry.update());
+  let copy;
+  let addresses;
+  try {
+    copy = sharedBase58(key);
+    if (copy) {
+      const state = shared.bs58.get(copy) ?? { users: 0, undo: [] };
+      shared.bs58.set(copy, state);
+      if (state.users++ === 0) state.undo = base58(copy).map(([target, name, make]) => install(target, name, make, { label: `bs58.${name}` }));
+      undo.push(() => {
+        if (--state.users > 0) return;
+        state.undo.forEach((back) => back());
+        shared.bs58.delete(copy);
+      });
+    }
+    putAll([[key.prototype, 'toBase58', textOf], [key.prototype, 'toBuffer', bytesOf(key)]]);
+    putAll(messages(web3).map(([target, name, fast, sample]) => [target, name, (own) => checked(own, fast, sample)]));
+    putAll(keys(web3));
+    putAll(replies(web3, isSame), { isReply: true });
+
+    unpatchPda(key); // it starts by itself when it is loaded
+    const before = Object.getOwnPropertyDescriptors(key);
+    patchPda(key);
+    const found = Object.keys(before).filter((name) => typeof before[name].value === 'function' && key[name] !== before[name].value).map((name) => [name, key[name]]);
+    unpatchPda(key); // from here on its functions are ours to put in and take out
+    putAll(found.map(([name, fast]) => [key, name, () => fast]));
+    addresses = new Map(found.map(([name]) => [name, key[name]]));
+  } catch (error) { // all or nothing
+    undo.reverse().forEach((back) => back());
+    throw error;
+  }
+  shared.web3.set(key, { undo, base58: copy !== undefined, addresses });
   return active(web3);
 }
 
-/** Drops the keys that were kept ready for the next signature. The parts stay on. */
-export { forget };
+export { check, forget };
 
 /** Puts back the functions web3.js came with. */
 export function unpatch(web3 = WEB3) {
-  const state = patched.get(web3.PublicKey);
+  const state = shared.web3.get(web3.PublicKey);
   if (!state) return;
-  unpatchPda(web3.PublicKey);
-  state.undo.reverse().forEach((put) => put());
-  patched.delete(web3.PublicKey);
+  state.undo.reverse().forEach((back) => back());
+  shared.web3.delete(web3.PublicKey);
   forget(); // the keys that were kept ready
-}
-
-/**
- * Check mode: runs a share of all calls twice, here and in web3.js itself, and returns web3.js's result. A function that gives
- * another result goes back to web3.js's own, and `report` hears its name. `check(false)` ends it.
- */
-export function check(options) {
-  setCheck(options);
-  for (const { entries } of patched.values()) entries.forEach((entry) => entry.update());
 }
 
 /** Which parts are on? */
 export function active(web3 = WEB3) {
-  const state = patched.get(web3.PublicKey);
+  const state = shared.web3.get(web3.PublicKey);
   return {
     replies: state !== undefined, // big server replies
     transactions: state !== undefined, // building, writing and reading them
     signing: state !== undefined && available, // keys, signing and signature checks: Node, Bun and Deno
-    addresses: pdaActive(web3.PublicKey), // program and token addresses
+    addresses: state !== undefined && state.addresses.size > 0, // program and token addresses
     base58: state !== undefined && state.base58 && engine() === 'wasm', // new PublicKey(text)
   };
 }

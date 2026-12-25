@@ -1,0 +1,6 @@
+{
+  "main": "../dist/nacl.cjs",
+  "module": "../dist/nacl.js",
+  "types": "../dist/nacl.d.ts",
+  "sideEffects": true
+}

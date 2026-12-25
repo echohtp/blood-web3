@@ -1,7 +1,7 @@
 // Building, writing and reading transactions. Every function here handles the usual case and returns undefined for
 // anything else (odd types, bad input, too long), which sends the call to the function web3.js came with.
 import { encode, decode } from 'blood58';
-import { isSameKey, keyMaker, shortId, writeKey } from './bytes.js';
+import { isNoted, isSameKey, keyMaker, noteOf, numberCopier, shortId, writeKey } from './bytes.js';
 
 const PACKET = 1232; // Solana's size limit for a transaction
 
@@ -124,7 +124,7 @@ function accountsOf(instructions, payerKey) {
   payer.isWritable = true;
   const used = [];
   for (const { programId, keys } of instructions) {
-    if (!Array.isArray(keys)) return undefined;
+    if (!Array.isArray(keys) || keys.includes(undefined)) return undefined; // map() skips holes
     const program = add(programId);
     program.isInvoked = true;
     const list = keys.map(({ pubkey, isSigner, isWritable }) => {
@@ -138,29 +138,32 @@ function accountsOf(instructions, payerKey) {
   return accounts.length > 256 ? undefined : { accounts, used };
 }
 
-const indexes = new WeakMap(); // address list of a lookup table: { numbers it held, short id to positions }
+const indexes = new WeakMap(); // address list of a lookup table: { the short ids in it, short id to positions }
 
 /** Where each address of a lookup table is. Made once per table, and again if an address in it was replaced. */
 function placesOf(addresses) {
   const known = indexes.get(addresses);
-  if (known !== undefined && known.numbers.length === addresses.length) {
+  if (known !== undefined && known.ids.length === addresses.length) {
     let i = 0;
-    while (i < addresses.length && addresses[i]._bn === known.numbers[i]) i++;
+    while (i < addresses.length && shortId(addresses[i]) === known.ids[i]) i++;
     if (i === addresses.length) return known.places;
   }
   const places = new Map();
-  addresses.forEach((key, i) => {
-    const id = shortId(key);
+  const ids = [];
+  for (let i = 0; i < addresses.length; i++) {
+    const id = shortId(addresses[i]);
     const same = places.get(id);
     if (same === undefined) places.set(id, [i]); else same.push(i);
-  });
-  indexes.set(addresses, { numbers: addresses.map((key) => key._bn), places });
+    ids.push(id);
+  }
+  indexes.set(addresses, { ids, places });
   return places;
 }
 
 /** Moves the accounts a lookup table holds out of `accounts` and into `found`. */
 function lookUp(table, accounts, found, isWritable) {
   const { addresses } = table.state;
+  if (!Array.isArray(addresses)) return undefined;
   const places = placesOf(addresses);
   const positions = [];
   for (let i = 0; i < accounts.length; i++) {
@@ -201,12 +204,18 @@ function rankOf(address) {
 
 const compiled = new WeakMap(); // Transaction: { message, json, and what they were made from }
 
-/** Notes everything in a transaction that decides its message. Numbers of keys stand for the keys. */
+/** Notes everything in a transaction that decides its message. */
 function inputsOf(recentBlockhash, feePayer, instructions) {
-  const list = [recentBlockhash, feePayer._bn];
+  const notes = new Map(); // most keys are there several times
+  const note = (key) => {
+    let made = notes.get(key);
+    if (made === undefined) notes.set(key, made = noteOf(key));
+    return made;
+  };
+  const list = [recentBlockhash, note(feePayer)];
   for (const { programId, keys, data } of instructions) {
-    list.push(programId._bn, keys.length, new Uint8Array(data));
-    for (const { pubkey, isSigner, isWritable } of keys) list.push(pubkey._bn, isSigner, isWritable);
+    list.push(note(programId), keys.length, new Uint8Array(data));
+    for (const { pubkey, isSigner, isWritable } of keys) list.push(note(pubkey), isSigner, isWritable);
   }
   return list;
 }
@@ -219,13 +228,13 @@ function isSameData(a, b) {
 
 /** Is everything still as it was noted? */
 function isUnchanged(list, recentBlockhash, feePayer, instructions) {
-  if (list[0] !== recentBlockhash || list[1] !== feePayer._bn) return false;
+  if (list[0] !== recentBlockhash || !isNoted(list[1], feePayer)) return false;
   let at = 2;
   for (const { programId, keys, data } of instructions) {
-    if (at >= list.length || list[at] !== programId._bn || list[at + 1] !== keys.length || !isSameData(list[at + 2], data)) return false;
+    if (at >= list.length || !isNoted(list[at], programId) || list[at + 1] !== keys.length || !isSameData(list[at + 2], data)) return false;
     at += 3;
     for (const { pubkey, isSigner, isWritable } of keys) {
-      if (list[at] !== pubkey._bn || list[at + 1] !== isSigner || list[at + 2] !== isWritable) return false;
+      if (!isNoted(list[at], pubkey) || list[at + 1] !== isSigner || list[at + 2] !== isWritable) return false;
       at += 3;
     }
   }
@@ -235,10 +244,11 @@ function isUnchanged(list, recentBlockhash, feePayer, instructions) {
 /** The replacements, as [object, name, fast function, sample call]. */
 export function messages({ AddressLookupTableAccount, PublicKey, Message, MessageV0, MessageV1, VersionedMessage, Transaction, TransactionInstruction, VersionedTransaction }) {
   const { constructor: Buffer } = new PublicKey(new Uint8Array(32)).toBuffer(); // web3.js's own Buffer, also in browsers
-  const copyOf = (key) => new PublicKey(key);
   const keyFrom = keyMaker(PublicKey);
+  const numberOf = numberCopier(PublicKey);
 
   function compileV0({ payerKey, instructions, recentBlockhash, addressLookupTableAccounts }) {
+    if (addressLookupTableAccounts && !Array.isArray(addressLookupTableAccounts)) return undefined; // a list that can only be read once
     const found = accountsOf(instructions, payerKey);
     if (found === undefined) return undefined;
     const { accounts, used } = found;
@@ -257,7 +267,7 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
     for (const account of readonly) account.index = next++;
     return new MessageV0({
       header,
-      staticAccountKeys: ordered.map(({ key }) => copyOf(key)),
+      staticAccountKeys: ordered.map(({ key }) => new PublicKey(numberOf(key))),
       recentBlockhash,
       compiledInstructions: used.map(({ program, list }, i) => ({
         programIdIndex: program.index, accountKeyIndexes: list.map(({ index }) => index), data: instructions[i].data,
@@ -272,7 +282,7 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
     const { ordered, header } = arrange(found.accounts);
     return new Message({
       header,
-      accountKeys: ordered.map(({ key }) => key),
+      accountKeys: ordered.map(({ key }) => numberOf(key)), // Message makes keys of them
       recentBlockhash,
       instructions: found.used.map(({ program, list }, i) => ({
         programIdIndex: program.index, accounts: list.map(({ index }) => index), data: encode(instructions[i].data),
@@ -280,12 +290,21 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
     });
   }
 
+  /** A message that shares nothing with `parts`, which stay here for the next call. */
+  const messageFrom = ({ header, accountKeys, recentBlockhash, instructions }) => new Message({
+    header: { ...header },
+    accountKeys: accountKeys.map(numberOf),
+    recentBlockhash,
+    instructions: instructions.map(({ programIdIndex, accounts, data }) => ({ programIdIndex, accounts: accounts.slice(), data })),
+  });
+
   /** Transaction.compileMessage: the older format, with its accounts sorted by address. */
   function compileTransaction() {
+    if (this.signatures.includes(undefined)) return undefined; // some() skips holes
     const known = compiled.get(this);
     if (this._message) { // it was read from bytes: that message counts for as long as nothing changes
       if (known?.message === this._message && known.json === this._json && !this.nonceInfo && this.feePayer && isUnchanged(known.inputs, this.recentBlockhash, this.feePayer, this.instructions)
-        && known.signers.length === this.signatures.length && known.signers.every((number, i) => number === this.signatures[i].publicKey._bn)) return this._message;
+        && known.signers.length === this.signatures.length && known.signers.every((note, i) => isNoted(note, this.signatures[i].publicKey))) return this._message;
       if (JSON.stringify(this.toJSON()) === JSON.stringify(this._json)) return this._message;
     }
     let { recentBlockhash, instructions } = this;
@@ -297,9 +316,9 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
     const feePayer = this.feePayer || this.signatures[0]?.publicKey;
     if (!recentBlockhash || !feePayer || instructions.length === 0) return undefined;
     if (known !== undefined && known.json === undefined && isUnchanged(known.inputs, recentBlockhash, feePayer, instructions)) { // sign() and serialize() both ask
-      const { header, accountKeys, instructions: parts } = known.message;
+      const { header, accountKeys } = known.message;
       if (this.signatures.some(({ publicKey }) => accountKeys.findIndex((key) => isSameKey(key, publicKey)) >>> 0 >= header.numRequiredSignatures)) return undefined;
-      return new Message({ header: { ...header }, accountKeys, recentBlockhash, instructions: parts.map(({ programIdIndex, accounts, data }) => ({ programIdIndex, accounts: accounts.slice(), data })) });
+      return messageFrom(known.message);
     }
     const accounts = new Map();
     const programs = [];
@@ -307,8 +326,10 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
     for (const { programId, keys, data } of instructions) {
       if (programId === undefined || !Array.isArray(keys) || !(data instanceof Uint8Array)) return undefined;
       const list = [];
-      for (const { pubkey, isSigner, isWritable } of keys) {
+      for (const meta of keys) {
+        const { pubkey, isSigner, isWritable } = meta;
         if (typeof isSigner !== 'boolean' || typeof isWritable !== 'boolean') return undefined;
+        if (Object.getPrototypeOf(meta) !== Object.prototype && !['pubkey', 'isSigner', 'isWritable'].every((name) => Object.hasOwn(meta, name))) return undefined; // web3.js copies own fields only
         const address = pubkey.toBase58();
         let account = accounts.get(address);
         if (account === undefined) accounts.set(address, account = { key: pubkey, address, rank: rankOf(address), isSigner, isWritable, index: -1 });
@@ -339,16 +360,16 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
     // A signature from someone who does not have to sign gets a warning or an error: that is up to web3.js.
     if (this.signatures.some(({ publicKey }) => !accounts.get(publicKey.toBase58())?.isSigner)) return undefined;
     const { ordered, header } = arrange([payer, ...sorted]);
-    const make = () => new Message({
-      header: { ...header },
-      accountKeys: ordered.map(({ key }) => key),
+    const message = {
+      header,
+      accountKeys: ordered.map(({ key }) => numberOf(key)),
       recentBlockhash,
       instructions: used.map(({ address, list, data }) => ({
         programIdIndex: accounts.get(address).index, accounts: list.map(({ index }) => index), data: encode(data),
       })),
-    });
-    compiled.set(this, { message: make(), json: undefined, inputs: inputsOf(recentBlockhash, feePayer, instructions) });
-    return make();
+    };
+    compiled.set(this, { message, json: undefined, inputs: inputsOf(recentBlockhash, feePayer, instructions) });
+    return messageFrom(message);
   }
 
   /** All keys in these bytes, from `start` on. */
@@ -359,6 +380,7 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
   }
 
   function writeHeader(to, { numRequiredSignatures, numReadonlySignedAccounts, numReadonlyUnsignedAccounts }, keys, recentBlockhash) {
+    if (!Array.isArray(keys)) to.failed = true;
     to.byte(numRequiredSignatures);
     to.byte(numReadonlySignedAccounts);
     to.byte(numReadonlyUnsignedAccounts);
@@ -368,6 +390,7 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
   }
 
   function writeV0() {
+    if (!Array.isArray(this.compiledInstructions) || !Array.isArray(this.addressTableLookups)) return undefined;
     const to = new Writer();
     to.byte(0x80);
     writeHeader(to, this.header, this.staticAccountKeys, this.recentBlockhash);
@@ -388,6 +411,7 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
   }
 
   function writeLegacy() {
+    if (!Array.isArray(this.instructions)) return undefined;
     const to = new Writer();
     writeHeader(to, this.header, this.accountKeys, this.recentBlockhash);
     to.length(this.instructions.length);
@@ -405,7 +429,7 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
   function writeVersioned() {
     const message = this.message.serialize();
     const count = this.signatures.length;
-    if (count > 127 || this.signatures.some((signature) => !(signature instanceof Uint8Array) || signature.length !== 64)) return undefined;
+    if (count > 127 || this.signatures.includes(undefined) || this.signatures.some((signature) => !(signature instanceof Uint8Array) || signature.length !== 64)) return undefined;
     const bytes = new Uint8Array(1 + count * 64 + message.length);
     if (bytes.length > 2048 || message[0] === 0x81) return undefined; // version 1 puts its signatures last
     bytes[0] = count;
@@ -518,7 +542,7 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
     }));
     transaction._message = message;
     transaction._json = transaction.toJSON();
-    compiled.set(transaction, { message, json: transaction._json, signers: accountKeys.slice(0, count).map((key) => key._bn), inputs: inputsOf(message.recentBlockhash, accountKeys[0], transaction.instructions) });
+    compiled.set(transaction, { message, json: transaction._json, signers: accountKeys.slice(0, count).map(noteOf), inputs: inputsOf(message.recentBlockhash, accountKeys[0], transaction.instructions) });
     return transaction;
   }
 
@@ -526,7 +550,7 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
   function readTable(data) {
     if (!(data instanceof Uint8Array) || data.length < 56 || data.length % 32 !== 24 || data[21] > 1) return undefined;
     const view = new DataView(data.buffer, data.byteOffset, data.length);
-    if (view.getUint32(0, true) !== 1) return undefined;
+    if (!(data.buffer instanceof ArrayBuffer) || view.getUint32(0, true) !== 1) return undefined;
     return {
       deactivationSlot: view.getBigUint64(4, true),
       lastExtendedSlot: view.getUint32(12, true) + view.getUint32(16, true) * 2 ** 32,
@@ -536,13 +560,14 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
     };
   }
 
-  // A made-up transaction for the self-check: enough accounts to show every sorting rule.
+  // A made-up transaction for the self-check: enough accounts to show every sorting rule, and no more. web3.js sets up a new
+  // comparison for every pair it sorts, and an app waits for that once.
   const key = (n) => new PublicKey(Uint8Array.from({ length: 32 }, (_, i) => (n * 167 + i * i * 31 + n * i * 13 + 7) & 0xff));
   const meta = (n, isSigner, isWritable) => ({ pubkey: key(n), isSigner, isWritable });
   const sample = () => {
     const instructions = [0, 1, 2].map((n) => new TransactionInstruction({
       programId: key(40 + (n >> 1)),
-      keys: Array.from({ length: 11 }, (_, i) => meta((n * 7 + i) % 24, (n * 7 + i) % 24 === 3 || (n * 7 + i) % 24 === 4, (i * 5 + n) % 3 === 0)),
+      keys: Array.from({ length: 5 }, (_, i) => meta((n * 7 + i) % 12, [3, 4, 9, 10].includes((n * 7 + i) % 12), (i * 5 + n) % 3 === 0)),
       data: Buffer.from(Array.from({ length: 5 + n * 20 }, (_, i) => (i * 37 + n) & 0xff)),
     }));
     return { payerKey: key(30), recentBlockhash: key(31).toBase58(), instructions };
@@ -585,8 +610,8 @@ export function messages({ AddressLookupTableAccount, PublicKey, Message, Messag
     [Message.prototype, 'serialize', writeLegacy, () => [old(), []]],
     [Message, 'from', readLegacy, () => [Message, [writeLegacy.call(old())]]],
     [Transaction.prototype, 'compileMessage', compileTransaction, () => [legacy(), []]],
-    [Transaction, 'from', readTransaction, () => [Transaction, [withSignatures(writeLegacy.call(old()), 3)]]],
+    [Transaction, 'from', readTransaction, () => [Transaction, [withSignatures(writeLegacy.call(old()), 5)]]],
     [VersionedTransaction.prototype, 'serialize', writeVersioned, () => [new VersionedTransaction(v0()), []]],
-    [VersionedTransaction, 'deserialize', readVersioned, () => [VersionedTransaction, [withSignatures(writeV0.call(v0()), 3)]]],
+    [VersionedTransaction, 'deserialize', readVersioned, () => [VersionedTransaction, [withSignatures(writeV0.call(v0()), 5)]]],
   ];
 }

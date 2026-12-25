@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
@@ -434,6 +434,71 @@ test('tables with an odd name in them go to web3.js', async () => {
   }
 });
 
+test('replies stay as they are, and a result shares only what web3.js shares with them', async () => {
+  const objects = (value, trail = '', found = []) => {
+    if (typeof value === 'object' && value !== null && !value._bn && !ArrayBuffer.isView(value)) { found.push([trail, value]); for (const [k, v] of Object.entries(value)) objects(v, `${trail}.${k}`, found); }
+    return found;
+  };
+  for (const [name, [job, answer]] of Object.entries(calls)) {
+    const reply = answer()?.raw ?? { jsonrpc: '2.0', id: 'a', result: answer() }; // the same object every time, as from a cache
+    const text = JSON.stringify(reply);
+    const own = new Set(objects(reply).map(([, value]) => value));
+    const shared = async (w) => {
+      const c = connect(w);
+      c._rpcRequest = async () => reply;
+      c._rpcBatchRequest = async (all) => all.map(() => reply);
+      let result;
+      for (let i = 0; i < 2; i++) result = await outcomeAsync(async () => { result = await job(c, w); return result; }) && result;
+      if (JSON.stringify(reply) !== text) return w === plain ? 'changed' : assert.fail(`${name} changed the reply`);
+      return objects(result).filter(([, value]) => own.has(value)).map(([trail]) => trail);
+    };
+    const [ours, theirs] = [await shared(web3), await shared(plain)];
+    if (!process.env.WEB3) assert.deepEqual(ours, theirs, name);
+    else if (theirs !== 'changed') assert.deepEqual(ours.filter((trail) => !theirs.includes(trail)), [], name); // web3.js before 1.95 changes the reply itself, or hands out more of it
+  }
+});
+
+test('the request is made at once, also for the first call of a kind', async () => {
+  const fresh = load(); // its self-checks have not run yet
+  patch(fresh);
+  const run = async (w) => {
+    const sent = [];
+    const c = new w.Connection('http://127.0.0.1:1', { fetch: async (_, { body }) => { sent.push(body.replace(/"id":"[^"]*"/g, '')); return new Response('{}'); } });
+    const pair = w.Keypair.fromSeed(pool[1]);
+    const transaction = new w.VersionedTransaction(w.MessageV0.compile({ payerKey: pair.publicKey, recentBlockhash: HASH, instructions: [] }));
+    const [keys, some, parsed] = [[id(w, 1), id(w, 2)], ['a', 'b'], ['c', 'd']];
+    const all = [c.getMultipleAccountsInfo(keys), c.getSignatureStatuses(some), c.getParsedTransactions(parsed), c.simulateTransaction(transaction)];
+    keys.length = some.length = parsed.length = 0;
+    transaction.sign([pair]);
+    await Promise.allSettled(all);
+    return sent;
+  };
+  const made = await run(fresh);
+  assert.deepEqual(made, await run(plain));
+  assert.equal(made.length, 4);
+  unpatch(fresh);
+});
+
+test('unusual connections: private fields, locked, a proxy, a request inside a request', async () => {
+  const run = async (w) => {
+    class Mine extends w.Connection { #level = 'confirmed'; get commitment() { return this.#level; } }
+    const answer = ({ method }) => ({ getSupply: context({ total: 5, circulating: 4, nonCirculating: 1, nonCirculatingAccounts: [text(1)] }), getSlot: 7, getTransactionCount: 100, getBalance: context(9) })[method];
+    let sent = 0;
+    const options = { fetch: async (_, { body }) => { const asked = JSON.parse(body); sent++; return new Response(JSON.stringify({ jsonrpc: '2.0', id: asked.id, result: answer(asked) })); } };
+    const plainOne = new w.Connection('http://127.0.0.1:1', options);
+    const nested = new w.Connection('http://127.0.0.1:1', options);
+    const send = nested._rpcRequest;
+    nested._rpcRequest = async (method, args) => { if (method !== 'getSlot') assert.equal(await nested.getSlot(), 7); return send(method, args); };
+    const other = new w.Connection('http://127.0.0.1:1', options);
+    const list = [plainOne, new Mine('http://127.0.0.1:1', options), Object.freeze(new w.Connection('http://127.0.0.1:1', options)), nested,
+      new Proxy(plainOne, {}), new Proxy(plainOne, { get: (target, name) => (name === '_rpcRequest' ? other._rpcRequest : Reflect.get(target, name)) })];
+    const results = [];
+    for (const c of list) results.push(await outcomeAsync(() => c.getSupply()), await outcomeAsync(() => c.getBalance(id(w, 1))), await outcomeAsync(() => c.getTransactionCount()), Object.keys(c).join());
+    return [results, sent];
+  };
+  assert.deepEqual(await run(web3), await run(plain));
+});
+
 test('live updates', () => {
   const samples = { _wsOnAccountNotification: () => info(), _wsOnProgramAccountNotification: () => ({ pubkey: text(1), account: info() }), _wsOnLogsNotification: () => ({ err: null, logs: ['a'], signature: 's' }) };
   for (const [name, sample] of Object.entries(samples)) {
@@ -458,7 +523,7 @@ test('every self-check passes on this web3.js, so the fast versions are really i
   }
   let last;
   const watch = (a, b) => { last = isSame(a, b); return last; };
-  const made = new Map(replies(plain, watch).map(([target, name, make]) => [name, target[name] && make(target[name])]));
+  const made = new Map(replies(plain, watch).map(([target, name, make]) => [name, target[name] && make(target[name], { isOff: false, compare() {} })]));
   for (const [name, [, answer]] of Object.entries(calls)) {
     const method = name.split(',')[0];
     if (!made.get(method) || /none|bad arguments|legacy|refused/.test(name)) continue;
@@ -629,6 +694,248 @@ test('check mode: a function that gives another result is reported, corrected an
   }
   assert.equal(String(odd.Connection.prototype.getEpochInfo), String(plain.Connection.prototype.getEpochInfo));
   for (const bad of [{ rate: 2 }, { rate: -1 }, { rate: 'x' }, 5, { report: 5 }]) assert.throws(() => check(bad), TypeError);
+});
+
+test('loaded twice, by import and by require: patched once, and either one can undo it', () => {
+  const second = require('../dist/index.cjs');
+  const third = load();
+  const { getBlock } = web3.Connection.prototype;
+  assert.deepEqual(second.active(web3), parts);
+  assert.deepEqual(second.patch(web3), parts);
+  assert.equal(web3.Connection.prototype.getBlock, getBlock);
+  patch(third);
+  second.unpatch(third);
+  assert.deepEqual(Object.values(active(third)), [false, false, false, false, false]);
+  assert.equal(String(third.Connection.prototype.getBlock), String(plain.Connection.prototype.getBlock));
+  assert.deepEqual(second.active(web3), parts); // the bs58 they share is still on
+  const text = plainBs58.encode(pool[1]);
+  assert.equal(new web3.PublicKey(text).toBase58(), text);
+});
+
+test('found in review: gaps in lists, signers that fail, getters, keys whose number changes', () => {
+  const BN = createRequire(path)('bn.js');
+  const key = (w, n) => new w.PublicKey(new Uint8Array(32).fill(n));
+  const pair = (w, n) => w.Keypair.fromSeed(new Uint8Array(32).fill(n));
+  const step = (w, keys) => new w.TransactionInstruction({ programId: key(w, 99), keys, data: Buffer.alloc(1) });
+  const meta = (pubkey, isSigner = false, isWritable = true) => ({ pubkey, isSigner, isWritable });
+  const two = (w) => new w.Transaction({ feePayer: pair(w, 1).publicKey, recentBlockhash: HASH }).add(step(w, [meta(pair(w, 2).publicKey, true)]));
+
+  for (const use of [(t) => t.verifySignatures(), (t) => t.serialize(), (t) => t.compileMessage()]) {
+    same((w) => { const t = two(w); t.partialSign(pair(w, 1)); const list = new Array(2); [list[0]] = t.signatures; t.signatures = list; return use(t); });
+  }
+  for (const kind of ['MessageV0', 'Message']) same((w) => { const keys = [meta(key(w, 3)), meta(key(w, 4))]; delete keys[0]; return w[kind].compile({ payerKey: key(w, 1), recentBlockhash: HASH, instructions: [step(w, keys)] }); });
+  same((w) => { const t = simulated(w); t.signatures = new Array(2); return t.serialize(); });
+
+  const broken = (w) => ({ publicKey: pair(w, 2).publicKey, get secretKey() { throw new Error('locked'); } });
+  for (const last of [broken, () => undefined, (w) => pair(w, 7), (w) => ({ publicKey: pair(w, 2).publicKey, secretKey: new Uint8Array(3) })]) {
+    same((w) => { const t = two(w); t.setSigners(...[1, 2].map((n) => pair(w, n).publicKey)); return [outcome(() => t.partialSign(pair(w, 1), last(w))), t.signatures]; });
+    same((w) => { const t = new w.VersionedTransaction(two(w).compileMessage()); return [outcome(() => t.sign([pair(w, 1), last(w)])), t.signatures]; });
+  }
+
+  class Meta { constructor(pubkey) { this.pubkey = pubkey; } get isSigner() { return true; } get isWritable() { return true; } }
+  same((w) => new w.Transaction({ feePayer: key(w, 1), recentBlockhash: HASH }).add(step(w, [new Meta(key(w, 9))])).compileMessage());
+
+  for (const by of [new BN(1), new BN(1).shln(26), new BN(1).shln(64), new BN(1).shln(200)]) {
+    same((w) => { const n = new BN(5); return Array.from({ length: 3 }, () => { const seen = new w.PublicKey(n).toBase58(); n.iadd(by); return seen; }); });
+    same((w) => { const n = new BN(5); const t = two(w).add(step(w, [meta(new w.PublicKey(n)), meta(new w.PublicKey(new BN(6)))])); const a = t.compileMessage(); n.iadd(by); return [a, t.compileMessage()]; });
+    for (const kind of ['MessageV0', 'Message']) same((w) => { const n = new BN(5); const m = w[kind].compile({ payerKey: key(w, 1), recentBlockhash: HASH, instructions: [step(w, [meta(new w.PublicKey(n))])] }); n.iadd(by); return m; });
+    same((w) => {
+      const n = new BN(5);
+      const table = { key: key(w, 3), state: { addresses: [new w.PublicKey(n)] } };
+      const compile = () => w.MessageV0.compile({ payerKey: key(w, 1), recentBlockhash: HASH, instructions: [step(w, [meta(new w.PublicKey(new BN(5).add(by)))])], addressLookupTableAccounts: [table] });
+      return [compile(), n.iadd(by) && compile()];
+    });
+  }
+  same((w) => { // a compiled message belongs to the caller: changing it must not reach the next one
+    const t = two(w);
+    const seen = [];
+    for (let i = 0; i < 3; i++) {
+      const m = t.compileMessage();
+      seen.push(JSON.stringify(m), m.accountKeys.map((k) => k.toBase58()));
+      m.accountKeys[0]._bn.iadd(new BN(1));
+      m.accountKeys.pop();
+      m.instructions[0].accounts.push(5);
+      m.instructions.push(1);
+      m.header.numRequiredSignatures = 9;
+    }
+    return seen;
+  });
+  for (const addresses of [{}, 'abc', new Set(), undefined]) same((w) => w.MessageV0.compile({ payerKey: key(w, 1), recentBlockhash: HASH, instructions: [step(w, [meta(key(w, 2))])], addressLookupTableAccounts: [{ key: key(w, 3), state: { addresses } }] }));
+  for (const odd of ['', {}, undefined]) {
+    for (const name of ['staticAccountKeys', 'compiledInstructions', 'addressTableLookups']) same((w) => Object.assign(simulated(w).message, { [name]: odd }).serialize());
+    for (const name of ['accountKeys', 'instructions']) same((w) => Object.assign(two(w).compileMessage(), { [name]: odd }).serialize());
+  }
+});
+
+test('addresses with a line break in a reply are refused', async () => {
+  const [a, b, c] = [text(1), text(2), text(3)];
+  const one = info();
+  for (const list of [[`${a}\n${b}`, c, ''], [`${a}\n`], [a, `${b}\n`], ['', a], [`\n${a}`], [`${a} `], [`${a}\r`], [a, b, c]]) {
+    await sameReply(calls.getProgramAccounts[0], () => list.map((pubkey) => ({ pubkey, account: one })), JSON.stringify(list));
+    await sameReply(calls.getSupply[0], () => context({ total: 5, circulating: 4, nonCirculating: 1, nonCirculatingAccounts: list }), JSON.stringify(list));
+    await sameReply(calls.getAccountInfo[0], () => context({ ...one, owner: list.at(-1) }), JSON.stringify(list));
+  }
+});
+
+test('check mode leaves the call as it is: lists that can be read once, no `this`, the same objects', async () => {
+  const reports = [];
+  const run = (w) => {
+    const [a, b] = [1, 2].map((n) => w.Keypair.fromSeed(new Uint8Array(32).fill(n)));
+    const instructions = [new w.TransactionInstruction({ programId: id(w, 3), keys: [{ pubkey: b.publicKey, isSigner: true, isWritable: true }, { pubkey: id(w, 4), isSigner: false, isWritable: true }], data: Buffer.alloc(1) })];
+    const table = new Map([[1, { key: id(w, 5), state: { addresses: [id(w, 4)] } }]]);
+    const message = w.MessageV0.compile({ payerKey: a.publicKey, recentBlockhash: HASH, instructions, addressLookupTableAccounts: table.values() });
+    const t = new w.VersionedTransaction(message);
+    t.sign(new Map([[1, a], [2, b]]).values());
+    const old = new w.Transaction({ feePayer: a.publicKey, recentBlockhash: HASH }).add(...instructions);
+    old.setSigners(a.publicKey, b.publicKey);
+    const [first, second] = old.signatures;
+    old.partialSign(a);
+    old.partialSign(b);
+    return [message, t.signatures, first.signature, second.signature, old.signatures[0] === first, old.signatures[1] === second, Array.from({ length: 3 }, w.Keypair.generate).map((pair) => pair.secretKey.length)];
+  };
+  check({ report: (one) => reports.push(one) });
+  try {
+    same(run);
+    for (const raw of ['', '{"jsonrpc":"2.0","id":"a","result":{"epoch":1,"foundation":-0.0,"total":1e999,"validator":0}}']) {
+      const ask = (w) => outcomeAsync(() => new w.Connection('http://127.0.0.1:1', { fetch: async () => new Response(raw) }).getInflationRate());
+      assert.deepEqual(await ask(web3), await ask(plain));
+    }
+    assert.deepEqual(reports, []);
+    const { parse } = JSON;
+    const read = [];
+    JSON.parse = (...args) => { const made = parse(...args); read.push(made); return made; };
+    try {
+      for (const name of ['getProgramAccounts', 'getMultipleAccountsInfo', 'getBlock']) {
+        const [job, answer] = calls[name];
+        const made = answer();
+        await sameReply(job, () => made, name);
+      }
+    } finally {
+      JSON.parse = parse;
+    }
+    assert.ok(read.length >= 6);
+    if (!process.env.WEB3) assert.doesNotMatch(JSON.stringify(read), /"type":"Buffer"/); // web3.js got each reply as it came
+  } finally {
+    check(process.env.BLOOD_WEB3_CHECK ? 1 : false);
+  }
+});
+
+test('two web3.js copies with one bs58: the last unpatch() puts bs58 back', { skip: active(web3).base58 ? false : 'no own bs58 here' }, () => {
+  const now = require.cache[bs58Path];
+  delete require.cache[bs58Path];
+  const shared = require(bs58Path);
+  const own = [shared.encode, shared.decode];
+  const [a, b] = [load(), load()];
+  try {
+    patch(a);
+    const ours = shared.decode;
+    assert.notEqual(ours, own[1]);
+    patch(b);
+    assert.equal(shared.decode, ours);
+    unpatch(a);
+    assert.equal(shared.decode, ours);
+    assert.equal(new b.PublicKey(text(1)).toBase58(), text(1));
+    unpatch(b);
+    assert.deepEqual([shared.encode, shared.decode], own);
+  } finally {
+    require.cache[bs58Path] = now;
+  }
+});
+
+test("an app's own function around ours stays through check() and unpatch()", () => {
+  const copy = load();
+  patch(copy);
+  let ran = 0;
+  for (const [target, name] of [[copy.PublicKey, 'findProgramAddressSync'], [copy.Keypair, 'fromSeed']]) {
+    const inner = target[name];
+    target[name] = function (...args) { ran++; return inner.apply(this, args); }; // eslint-disable-line func-names
+  }
+  const use = () => { copy.PublicKey.findProgramAddressSync([], id(copy, 1)); copy.Keypair.fromSeed(pool[1]); return ran; };
+  assert.equal(use(), 2);
+  check(true); check(process.env.BLOOD_WEB3_CHECK ? 1 : false);
+  assert.equal(use(), 4);
+  unpatch(copy);
+  const node = createRequire(import.meta.url)('node:crypto'); // what our fromSeed uses, and web3.js's does not
+  const { createPublicKey } = node;
+  let used = 0;
+  node.createPublicKey = (...args) => { used++; return createPublicKey(...args); };
+  try {
+    copy.Keypair.fromSeed(pool[1]);
+    assert.equal(used, 0);
+    web3.Keypair.fromSeed(pool[1]);
+    assert.ok(used > 0);
+  } finally {
+    node.createPublicKey = createPublicKey;
+  }
+  assert.equal(use(), 7);
+  assert.throws(() => patch({ PublicKey: copy.PublicKey, Connection: copy.Connection }), TypeError);
+  assert.deepEqual(Object.values(active(copy)), [false, false, false, false, false]);
+});
+
+test('check mode covers addresses, also with both versions loaded', { skip: Boolean(process.env.WEB3) }, () => {
+  const wrong = `
+    const web3 = require('@solana/web3.js');
+    const { PublicKey, SystemProgram } = web3;
+    const own = PublicKey.findProgramAddressSync;
+    PublicKey.findProgramAddressSync = function (seeds, id) { const [key, bump] = own.call(this, seeds, id); return [key, seeds.length === 2 ? bump + 1 : bump]; };
+    LOAD
+    const reports = [];
+    blood.check({ report: ({ name }) => reports.push(name) });
+    PublicKey.findProgramAddressSync([Buffer.from('a')], SystemProgram.programId);
+    PublicKey.isOnCurve(new Uint8Array(32));
+    PublicKey.findProgramAddressSync([Buffer.from('a'), Buffer.from('b')], SystemProgram.programId);
+    blood.unpatch();
+    console.log(reports.join(), PublicKey.isOnCurve.toString().includes('isOnCurve('));`;
+  for (const load of ["const blood = require('./dist/index.cjs');", "await import('./dist/index.js'); const blood = require('./dist/index.cjs');"]) {
+    const code = `(async () => {${wrong.replace('LOAD', load)}})()`;
+    const { stdout, stderr } = spawnSync(process.execPath, ['-e', code], { cwd: new URL('..', import.meta.url), encoding: 'utf8', env: { ...process.env, BLOOD_WEB3_CHECK: '' } });
+    assert.match(stdout, /^PublicKey\.findProgramAddressSync true/, stderr);
+  }
+});
+
+test('replaced functions keep their name, length and what hangs on them', () => {
+  for (const [a, b] of [[web3.Connection.prototype, plain.Connection.prototype], [web3.Transaction.prototype, plain.Transaction.prototype], [web3.Transaction, plain.Transaction], [web3.PublicKey, plain.PublicKey], [web3.PublicKey.prototype, plain.PublicKey.prototype], [web3.MessageV0, plain.MessageV0], [web3.Keypair, plain.Keypair]]) {
+    assert.deepEqual(Object.getOwnPropertyNames(a), Object.getOwnPropertyNames(b));
+    for (const name of Object.getOwnPropertyNames(b)) {
+      const [x, y] = [a, b].map((one) => Object.getOwnPropertyDescriptor(one, name));
+      assert.deepEqual([x.writable, x.enumerable, x.configurable], [y.writable, y.enumerable, y.configurable], name);
+      if (typeof y.value === 'function') assert.deepEqual([x.value.name, x.value.length], [y.value.name, y.value.length], name);
+    }
+  }
+});
+
+test('check mode covers blood-web3/token and blood-web3/nacl', { skip: Boolean(process.env.WEB3) }, async () => {
+  const token = await import('../dist/token.js');
+  const fast = await import('../dist/nacl.js');
+  const naclPath = require.resolve('tweetnacl');
+  delete require.cache[naclPath];
+  const nacl = require(naclPath);
+  const { detached, open } = nacl.sign;
+  nacl.sign.detached = Object.assign((message, key) => { const made = detached(message, key); if (message.length === 3) made[7] ^= 1; return made; }, detached);
+  nacl.sign.open = (signed, key) => (signed.length === 67 ? null : open(signed, key));
+  const layout = { decode(data) { const made = plainLayout.decode(data); if (data[0] === 77) made.amount += 1n; return made; } };
+  const { AccountLayout: plainLayout } = await import('@solana/spl-token');
+  fast.patch(nacl);
+  assert.deepEqual(token.patch({ AccountLayout: layout, MintLayout: undefined }), { accounts: true, mints: false });
+  const reports = [];
+  check({ report: ({ name, where }) => reports.push(`${name} ${where}`) });
+  try {
+    const pair = nacl.sign.keyPair();
+    const signature = nacl.sign.detached(new Uint8Array(4), pair.secretKey);
+    assert.ok(nacl.sign.detached.verify(new Uint8Array(4), signature, pair.publicKey));
+    nacl.hash(new Uint8Array(4));
+    layout.decode(new Uint8Array(165));
+    assert.deepEqual(reports, []);
+    const other = nacl.sign.detached(new Uint8Array(3), pair.secretKey);
+    assert.equal(nacl.sign.detached.verify(new Uint8Array(3), other, pair.publicKey), false); // tweetnacl's own answer
+    assert.equal(nacl.sign.open(nacl.sign(new Uint8Array(3), pair.secretKey), pair.publicKey), null);
+    layout.decode(new Uint8Array(165).fill(77));
+    assert.deepEqual(reports, ['nacl.sign.detached 7', 'nacl.sign.open ', 'AccountLayout.decode amount']);
+  } finally {
+    check(false);
+    fast.unpatch(nacl);
+    token.unpatch({ AccountLayout: layout });
+  }
 });
 
 test('blood-web3/nacl: same keys, signatures and answers as tweetnacl alone', { skip: Boolean(process.env.WEB3) }, async () => {

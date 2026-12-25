@@ -1,4 +1,6 @@
 // Key pairs, signing and signature checks with the Ed25519 that Node, Bun and Deno already have. Browsers keep web3.js's own.
+import { shared } from './shared.js';
+
 const PKCS8 = [0x30, 0x2e, 2, 1, 0, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 4, 0x22, 4, 0x20]; // then the 32-byte seed
 const SPKI = [0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0]; // then the 32-byte public key
 
@@ -26,30 +28,25 @@ function withKey(seed, job) {
   }
 }
 
-/**
- * Keys that have signed before, ready for the next signature: signer object to { seed, key, publicKey }. An entry goes
- * away with its signer, and is only used while the signer still holds the same secret key.
- */
-let ready = new WeakMap();
-
-/** Signatures made here: signature object to copies of { signature, message, publicKey }. */
-let made = new WeakMap();
+// shared.ready: keys that have signed before, ready for the next signature. Signer object to { seed, key, publicKey }. An
+// entry goes away with its signer, and is only used while the signer still holds the same secret key.
+// shared.made: signatures made here. Signature object to copies of { signature, message, publicKey }.
 
 /** Lets go of all of them. */
 export function forget() {
-  ready = new WeakMap();
-  made = new WeakMap();
+  shared.ready = new WeakMap();
+  shared.made = new WeakMap();
 }
 
 /** The entry for the object that holds a secret key: a signer, or for tweetnacl the secret key itself. */
 export function readyKey(signer, seed) {
-  const known = ready.get(signer);
+  const known = shared.ready.get(signer);
   if (known !== undefined) {
     if (crypto.timingSafeEqual(known.seed, seed)) return known;
     known.seed.fill(0);
   }
   const entry = { seed: new Uint8Array(seed), key: withKey(seed, (key) => crypto.createPrivateKey(key)), publicKey: undefined };
-  ready.set(signer, entry);
+  shared.ready.set(signer, entry);
   return entry;
 }
 
@@ -65,20 +62,20 @@ export const signWith = ({ key }, message) => new Uint8Array(crypto.sign(null, m
 
 /** The signature, or undefined if this signer has no plain 64-byte secret key. */
 function sign(message, signer) {
-  const { secretKey } = signer;
+  const secretKey = signer.secretKey; // eslint-disable-line prefer-destructuring -- web3.js's error if there is no signer
   if (!isBytes(secretKey, 64) || !(message instanceof Uint8Array)) return undefined;
   return signWith(readyKey(signer, secretKey.subarray(0, 32)), message);
 }
 
 /** Notes that `stored` holds a signature made here, so that nobody has to check it again. */
 function remember(stored, signature, message, signer) {
-  const entry = ready.get(signer);
-  if (entry !== undefined && typeof stored === 'object' && stored !== null) made.set(stored, { signature, message: new Uint8Array(message), publicKey: derived(entry) });
+  const entry = shared.ready.get(signer);
+  if (entry !== undefined && typeof stored === 'object' && stored !== null) shared.made.set(stored, { signature, message: new Uint8Array(message), publicKey: derived(entry) });
 }
 
 export const isEqual = (a, b) => globalThis.Buffer.compare(a, b) === 0;
 const isKnown = (signature, message, publicKey) => {
-  const known = made.get(signature);
+  const known = shared.made.get(signature);
   return known !== undefined && isEqual(known.signature, signature) && isEqual(known.publicKey, publicKey) && isEqual(known.message, message);
 };
 
@@ -140,17 +137,17 @@ function works() {
 
 export const available = crypto !== null;
 
-/** The replacements, as [object, name, make(own function)]. */
+/** The replacements, as [object, name, make(own function), more for install()]. */
 export function keys({ Keypair, Transaction, VersionedTransaction }) {
   if (!available) return [];
-  const allValid = (transaction, message, requireAll) => transaction.signatures.every(({ signature, publicKey }) =>
+  const allValid = ({ signatures }, message, requireAll) => !signatures.includes(undefined) && signatures.every(({ signature, publicKey }) =>
     (signature === null ? !requireAll : isValid(signature, message, publicKey.toBytes())));
 
   return [
     [Keypair, 'generate', () => function generate() {
       const secretKey = newPair();
       return new Keypair({ publicKey: secretKey.slice(32), secretKey });
-    }],
+    }, { again: (made) => Keypair.fromSeed(made.secretKey.slice(0, 32)) }],
     [Keypair, 'fromSeed', (own) => function fromSeed(seed) {
       if (!isBytes(seed, 32)) return own.apply(this, arguments);
       const publicKey = publicKeyOf(seed);
@@ -169,21 +166,26 @@ export function keys({ Keypair, Transaction, VersionedTransaction }) {
       if (!Array.isArray(signers)) return own.apply(this, arguments);
       const message = this.message.serialize();
       const required = this.message.staticAccountKeys.slice(0, this.message.header.numRequiredSignatures);
-      const results = signers.map((signer) => [required.findIndex((key) => key.equals(signer.publicKey)), sign(message, signer)]);
-      if (results.some(([index, signature]) => index < 0 || signature === undefined)) return own.apply(this, arguments);
-      for (const [index, signature] of results) this.signatures[index] = signature;
+      for (let i = 0; i < signers.length; i++) { // one by one: if a signer fails, the signatures before it stay
+        const signer = signers[i];
+        const index = required.findIndex((key) => key.equals(signer.publicKey));
+        const signature = index < 0 ? undefined : sign(message, signer);
+        if (signature === undefined) return own.call(this, signers.slice(i));
+        this.signatures[index] = signature;
+      }
       return undefined;
-    }],
+    }, { signs: true }],
     [Transaction.prototype, '_partialSign', (own) => function (message, ...signers) {
       const bytes = message.serialize();
-      const results = signers.map((signer) => sign(bytes, signer));
-      if (results.includes(undefined)) return own.apply(this, arguments);
-      signers.forEach((signer, i) => {
-        this._addSignature(signer.publicKey, results[i]);
-        remember(this.signatures.find(({ publicKey }) => publicKey.equals(signer.publicKey))?.signature, results[i], bytes, signer);
-      });
+      for (let i = 0; i < signers.length; i++) {
+        const signer = signers[i];
+        const signature = sign(bytes, signer);
+        if (signature === undefined) return own.call(this, message, ...signers.slice(i));
+        this._addSignature(signer.publicKey, signature);
+        remember(this.signatures.find(({ publicKey }) => publicKey.equals(signer.publicKey))?.signature, signature, bytes, signer);
+      }
       return undefined;
-    }],
+    }, { signs: true }],
     [Transaction.prototype, '_getMessageSignednessErrors', (own) => function (message, requireAll) {
       return allValid(this, message, requireAll) ? undefined : own.apply(this, arguments);
     }],

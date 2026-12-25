@@ -27,7 +27,7 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist"],
+  "files": ["dist", "token", "nacl"],
   "sideEffects": true,
   "scripts": {
     "build": "node scripts/build.mjs",

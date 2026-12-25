@@ -49,7 +49,7 @@ export function keyMaker(PublicKey) {
     ];
     let length = 10;
     while (length > 1 && words[length - 1] === 0) length--;
-    const number = new BN(0);
+    const number = new BN(null);
     number.words = words;
     number.length = length;
     holder._bn = number;
@@ -66,6 +66,28 @@ export function keyMaker(PublicKey) {
   } catch {
     return plain;
   }
+}
+
+/** What a key's number is right now. The object can change: `new PublicKey(bn)` keeps the bn.js number it gets. */
+export const noteOf = ({ _bn: { words, length, negative } }) => (negative === 0 ? words.slice(0, length) : undefined);
+/** Is the key still what it was? */
+export function isNoted(note, { _bn: { words, length, negative, red } }) {
+  if (note === undefined || note.length !== length || negative !== 0 || red) return false;
+  for (let i = 0; i < length; i++) if (note[i] !== words[i]) return false;
+  return true;
+}
+
+/** A function that copies a key's number, as something `new PublicKey()` takes. It throws for an unusual one, which is up to web3.js. */
+export function numberCopier(PublicKey) {
+  const { constructor: BN } = new PublicKey(new Uint8Array(32).fill(1))._bn;
+  return (key) => {
+    const { words, length, negative, red } = key._bn;
+    if (length > 10 || negative !== 0 || red || (length === 10 && words[9] >= 0x400000)) throw new TypeError('an unusual key');
+    const number = new BN(null);
+    number.words = words.slice();
+    number.length = length;
+    return { _bn: number };
+  };
 }
 
 /** Equal to `a.equals(b)` for plain keys. */

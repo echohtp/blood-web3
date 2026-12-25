@@ -33,3 +33,25 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node scripts/build.mjs
       - run: git diff --exit-code dist
+  web3js:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - uses: actions/checkout@v7
+        with:
+          repository: solana-foundation/solana-web3.js
+          ref: 0b600488afc85bb1f4d41827c7b800fb31c034f5 # 1.99.0
+          path: web3js
+      - run: npx --yes pnpm@10 install --frozen-lockfile --ignore-scripts
+        working-directory: web3js
+      - run: npx mocha './test/**/*.test.ts' --require ../test/suites/web3js.cjs --exit --reporter dot
+        working-directory: web3js
+        env: { NODE_ENV: test, NODE_OPTIONS: --import tsx }
+      - run: npx mocha './test/**/*.test.ts' --require ../test/suites/web3js.cjs --exit --reporter dot
+        working-directory: web3js
+        env: { NODE_ENV: test, NODE_OPTIONS: --import tsx, BLOOD_WEB3_CHECK: '1' }

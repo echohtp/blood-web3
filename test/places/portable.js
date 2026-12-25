@@ -17,7 +17,8 @@ function flat(value) {
   if (typeof value !== 'object' || value === null) return value === undefined ? 'undefined' : JSON.stringify(value);
   if (value instanceof Uint8Array) return `${value.constructor === Uint8Array ? 'bytes' : 'Buffer'} ${hex(value)}`;
   if (value instanceof web3.PublicKey) return `key ${value._bn.toString(16)} ${Object.keys(value)}`;
-  if (value instanceof Error) return `${value.constructor.name}: ${value.message}`;
+  // Firefox words its own null error in two ways for the same line, depending on how it has compiled it.
+  if (value instanceof Error) return `${value.constructor.name}: ${value.message.replace(/^(can't access property "\w+")(?:, value is null| of null)$/, '$1 of null')}`;
   if (Array.isArray(value)) return `[${value.map(flat)}]`;
   return `${value.constructor?.name}{${Object.entries(value).map(([name, one]) => `${name}:${flat(one)}`)}}`;
 }

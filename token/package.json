@@ -1,0 +1,6 @@
+{
+  "main": "../dist/token.cjs",
+  "module": "../dist/token.js",
+  "types": "../dist/token.d.ts",
+  "sideEffects": true
+}

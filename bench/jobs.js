@@ -1,5 +1,6 @@
 // The calls apps make, before and after `import 'blood-web3'`. Same inputs in turn, results compared. Runs in Node, Bun and
-// browsers. Returns microseconds per call, the median of the rounds.
+// browsers. Returns microseconds per call, the median of the rounds. The first call after every switch is not timed: blood-web3 then
+// also compares itself with web3.js, which an app does once.
 import {
   Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, TransactionMessage, VersionedTransaction,
 } from '@solana/web3.js';
@@ -118,6 +119,7 @@ export async function run() {
       for (const kind of ['before', 'after']) {
         if (kind === 'after') { patch(); patchToken(); patchNacl(); } else { unpatch(); unpatchToken(); unpatchNacl(); }
         if (active().transactions !== (kind === 'after')) throw new Error('blood-web3 is not available here');
+        await job(inputs[0]);
         const made = [];
         const start = performance.now();
         for (const input of inputs) {
