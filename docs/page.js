@@ -1,4 +1,4 @@
-import results from './results.js';
+import results, { rust } from './results.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -122,7 +122,7 @@ if ('IntersectionObserver' in window) {
 
 // ---- numbers ----
 const jobs = {
-  '5,000 accounts': 'getProgramAccounts, 5,000 accounts', 'a block': 'getBlock, 400 transactions', '1,000 signatures': 'getSignaturesForAddress, 1,000', 'a legacy swap': 'build, sign, serialize a swap (legacy)', 'token address': 'getAssociatedTokenAddressSync',
+  '5,000 accounts': 'getProgramAccounts, 5,000 accounts', 'a block': 'getBlock, 400 transactions', 'leader schedule': 'getLeaderSchedule, one epoch', 'a legacy swap': 'build, sign, serialize a swap (legacy)', 'token address': 'getAssociatedTokenAddressSync',
 };
 $('jobs').append(...Object.entries(jobs).map(([name, job], i) => el('label', {}, el('input', { type: 'radio', name: 'job', value: job, checked: i === 0 }), el('span', { textContent: name }))));
 const pick = document.querySelector('.pick');
@@ -146,3 +146,9 @@ pick.addEventListener('change', chart);
 pick.addEventListener('submit', (e) => e.preventDefault());
 chart();
 $('machine').textContent = `${results.machine}, web3.js ${results.web3}, ${results.date}.`.toLowerCase();
+
+// ---- next to rust ----
+const time = (us) => (us >= 1000 ? `${(us / 1000).toFixed(1)} ms` : `${us.toFixed(us < 100 ? 1 : 0)} µs`);
+$('rust-table').tBodies[0].append(...Object.entries(rust.jobs).map(([name, job]) => el('tr', {},
+  Object.assign(el('th', { textContent: name }), { scope: 'row' }), ...['before', 'after', 'rust'].map((kind) => el('td', { className: kind, textContent: time(job[kind]) })))));
+$('rust-machine').textContent = `${rust.machine}, node ${parseInt(rust.node, 10)}, solana-rpc-client ${rust.client}, ${rust.date}.`.toLowerCase();

@@ -15,7 +15,7 @@ const plain = load();
 delete require.cache[bs58Path]; // the untouched copy keeps an untouched bs58
 const web3 = load();
 const plainBs58 = (() => { const now = require.cache[bs58Path]; delete require.cache[bs58Path]; const own = require(bs58Path); require.cache[bs58Path] = now; return own; })();
-const { patch, unpatch, active } = await import('../dist/index.js');
+const { patch, unpatch, active, forget } = await import('../dist/index.js');
 const main = await import('@solana/web3.js');
 const parts = patch(web3);
 
@@ -123,6 +123,37 @@ test('broken bytes: every cut and 4,000 random changes give the same result or e
   }
 });
 
+/** A version 1 transaction. web3.js reads these but does not write them. */
+function versionOne() {
+  const [count, settings] = [1 + random(12), pick([0, 3, 4, 8, 16, 7, 31])];
+  const parts = Array.from({ length: random(5) }, () => [random(count), Array.from({ length: random(9) }, () => random(count)), [...bytes(random(4) ? random(40) : 300)]]);
+  const setting = (bit, size) => (settings & bit ? [...bytes(size - 2), 0, 0] : []);
+  const message = [
+    0x81, 1, 0, 1, settings, 0, 0, 0, ...pool[1], parts.length, count, ...pool.slice(0, count).flatMap((k) => [...k]), ...setting(1, 8), ...setting(4, 4), ...setting(8, 4), ...setting(16, 4),
+    ...parts.flatMap(([program, accounts, data]) => [program, accounts.length, data.length & 255, data.length >> 8]), ...parts.flatMap(([, accounts, data]) => [...accounts, ...data]),
+  ];
+  return Uint8Array.from([...message, ...bytes(64)]);
+}
+
+test('version 1 transactions: 500 random ones, every cut and 3,000 random changes', { skip: !plain.MessageV1 }, () => {
+  const readers = [(w, b) => w.VersionedTransaction.deserialize(b), (w, b) => w.MessageV1.deserialize(b), (w, b) => w.VersionedMessage.deserialize(b), (w, b) => w.MessageV1.deserialize([...b])];
+  let good = 0;
+  for (let i = 0; i < 500; i++) {
+    const wire = versionOne();
+    if (!String(same((w) => readers[0](w, wire))).startsWith('threw')) good++;
+    same((w) => readers[0](w, Buffer.from(wire)));
+    for (const read of readers) same((w) => read(w, wire.slice(0, -64)));
+  }
+  assert.ok(good > 450, `${good} were readable`);
+  const wire = versionOne();
+  for (let cut = 0; cut <= wire.length; cut++) for (const read of readers) same((w) => read(w, wire.slice(0, cut)));
+  for (let i = 0; i < 1000; i++) {
+    const bad = versionOne().slice(0, random(2) ? undefined : -64);
+    for (let n = random(3); n >= 0; n--) bad[random(Math.min(bad.length, pick([9, 45, 2000])))] = random(256);
+    for (const read of readers.slice(0, 3)) same((w) => read(w, bad));
+  }
+});
+
 test('unusual transactions: errors and warnings stay', () => {
   const key = (w, n) => new w.PublicKey(pool[n]);
   const transfer = (w) => w.SystemProgram.transfer({ fromPubkey: key(w, 1), toPubkey: key(w, 2), lamports: 5 });
@@ -180,6 +211,58 @@ test('keys and signatures', () => {
   same((w) => new w.VersionedTransaction(w.MessageV0.compile({ payerKey: w.Keypair.fromSeed(pool[0]).publicKey, recentBlockhash: HASH, instructions: [] })).sign([w.Keypair.fromSeed(pool[1])]));
 });
 
+test('keys kept ready: a changed, wiped or mismatched key is noticed at once', () => {
+  const transfer = (w, from) => new w.Transaction({ feePayer: from, recentBlockhash: HASH }).add(w.SystemProgram.transfer({ fromPubkey: from, toPubkey: new w.PublicKey(pool[9]), lamports: 5 }));
+  const v0 = (w, from) => new w.VersionedTransaction(w.MessageV0.compile({ payerKey: from, recentBlockhash: HASH, instructions: transfer(w, from).instructions }));
+  const both = (w, signer) => {
+    const [old, now] = [transfer(w, signer.publicKey), v0(w, signer.publicKey)];
+    old.sign(signer);
+    now.sign([signer]);
+    return [old.signatures, now.signatures, outcome(() => old.serialize()), outcome(() => old.verifySignatures())];
+  };
+  const other = plain.Keypair.fromSeed(pool[5]).secretKey;
+  for (const change of [
+    (signer) => signer.secretKey.set(other), // another key in the same array
+    (signer) => signer.secretKey.fill(0),
+    (signer) => { signer.secretKey[0] ^= 1; },
+    (signer) => { signer.secretKey[40] ^= 1; }, // the public half, which signing does not use
+    (signer) => { signer.secretKey = other; },
+    (signer) => { signer.secretKey = other.slice(0, 32); },
+    (signer) => { signer.publicKey = new signer.publicKey.constructor(pool[7]); },
+  ]) {
+    same((w) => {
+      const pair = w.Keypair.fromSeed(pool[4]);
+      const signer = { publicKey: pair.publicKey, secretKey: pair.secretKey };
+      const first = [both(w, signer), both(w, signer)];
+      change(signer);
+      return [...first, outcome(() => both(w, signer)), outcome(() => both(w, signer))];
+    });
+  }
+  same((w) => { const pair = w.Keypair.fromSeed(pool[4]); const first = both(w, pair); pair._keypair.secretKey.fill(3); return [first, both(w, pair)]; });
+  same((w) => { const pair = w.Keypair.fromSeed(pool[4]); const first = both(w, pair); if (w === web3) forget(); return [first, both(w, pair)]; });
+  same((w) => { const wrong = pool[4].length && Uint8Array.from([...pool[4], ...pool[6]]); const pair = w.Keypair.fromSecretKey(wrong, { skipValidation: true }); return [both(w, pair), both(w, pair)]; });
+  // A signature made here is trusted only for the very same bytes.
+  for (const change of [
+    (t) => { t.signatures[0].signature[5] ^= 1; },
+    (t) => { t.recentBlockhash = plainBs58.encode(pool[3]); },
+    (t) => { t.instructions[0].data[4] ^= 1; },
+    (t, w) => { t.signatures[0].publicKey = new w.PublicKey(pool[8]); },
+    (t, w) => { t.feePayer = new w.PublicKey(pool[8]); },
+    (t) => { t.signatures[0].signature = Buffer.from(t.signatures[0].signature); },
+    (t) => { t.signatures[0].signature = null; },
+    () => {},
+  ]) {
+    same((w) => {
+      const pair = w.Keypair.fromSeed(pool[4]);
+      const t = transfer(w, pair.publicKey);
+      t.sign(pair);
+      const before = t.serialize();
+      change(t, w);
+      return [before, outcome(() => t.verifySignatures()), outcome(() => t.serialize()), outcome(() => t.serialize({ requireAllSignatures: false }))];
+    });
+  }
+});
+
 test('signature checks agree on changed signatures and on odd points', () => {
   const p = 2n ** 255n - 19n;
   const little = (n) => Buffer.from(n.toString(16).padStart(64, '0'), 'hex').reverse();
@@ -227,6 +310,8 @@ const accountKeys = () => [{ pubkey: text(1), signer: true, source: 'transaction
 const parsedEntry = (version) => ({ version, meta: metaOf(parsedInstructions), transaction: { signatures: ['sig'], message: { accountKeys: accountKeys(), instructions: parsedInstructions(), recentBlockhash: HASH, addressTableLookups: null, ...(version === 1 ? { transactionConfig: config() } : null) } } });
 const blockOf = (transactions) => ({ blockHeight: 5, blockTime: 6, blockhash: HASH, parentSlot: 7, previousBlockhash: HASH, rewards: [{ commission: null, lamports: 5, postBalance: 6, pubkey: text(1), rewardType: 'Fee' }], transactions });
 const id = (w, n) => new w.PublicKey(pool[n]);
+const vote = () => ({ activatedStake: random(1e9), commission: 5, epochCredits: many((_, i) => [i, 2, 3], 5), epochVoteAccount: true, lastVote: 5, nodePubkey: text(random(60)), rootSlot: pick([5, null]), votePubkey: text(random(60)) });
+const simulated = (w) => new w.VersionedTransaction(w.MessageV0.compile({ payerKey: id(w, 1), recentBlockhash: HASH, instructions: [w.SystemProgram.transfer({ fromPubkey: id(w, 1), toPubkey: id(w, 2), lamports: 5 })] }));
 const calls = {
   getProgramAccounts: [(c, w) => c.getProgramAccounts(id(w, 1)), () => many(() => ({ pubkey: text(random(60)), account: info() }))],
   'getProgramAccounts, with context': [(c, w) => c.getProgramAccounts(id(w, 1), { withContext: true, filters: [{ dataSize: 5 }] }), () => context(many(() => ({ pubkey: text(random(60)), account: info() })))],
@@ -244,6 +329,28 @@ const calls = {
   getBlock: [(c) => c.getBlock(5, { maxSupportedTransactionVersion: 0 }), () => blockOf([entry(0), entry('legacy'), ...(plain.MessageV1 ? [entry(1)] : [])])],
   'getBlock, accounts': [(c) => c.getBlock(5, { maxSupportedTransactionVersion: 0, transactionDetails: 'accounts' }), () => blockOf([{ version: 0, meta: metaOf(() => [instruction()]), transaction: { accountKeys: accountKeys(), signatures: ['s'] } }])],
   'getBlock, none': [(c) => c.getBlock(5, { transactionDetails: 'none' }), () => ({ ...blockOf(), transactions: undefined })],
+  getBlockSignatures: [(c) => c.getBlockSignatures(5), () => ({ blockhash: HASH, previousBlockhash: HASH, parentSlot: 4, signatures: many(() => 'sig'), blockTime: pick([null, 5]) })],
+  getConfirmedBlockSignatures: [(c) => c.getConfirmedBlockSignatures(5), () => ({ blockhash: HASH, previousBlockhash: HASH, parentSlot: 4, signatures: many(() => 'sig'), blockTime: 5, blockHeight: 6 })],
+  getBlocks: [(c) => c.getBlocks(5, 500), () => many(() => random(1e9), 60)],
+  getSignatureStatuses: [(c) => c.getSignatureStatuses(['a', 'b'], { searchTransactionHistory: true }), () => context(many(() => pick([null, { slot: 5, confirmations: pick([null, 3]), err: pick([null, 'x', { InstructionError: [0, 'y'] }]), status: { Ok: null }, confirmationStatus: pick(['processed', 'confirmed', 'finalized']) }])))],
+  getSignatureStatus: [(c) => c.getSignatureStatus('a'), () => context([{ slot: 5, confirmations: 1, err: null, confirmationStatus: 'confirmed' }])],
+  getLeaderSchedule: [(c) => c.getLeaderSchedule(), () => Object.fromEntries(many((_, i) => [text(i), many(() => random(432000), 9)]))],
+  getBlockProduction: [(c) => c.getBlockProduction({ commitment: 'confirmed' }), () => context({ byIdentity: Object.fromEntries(many((_, i) => [text(i), [random(9), random(9)]])), range: { firstSlot: 5, lastSlot: 6 } })],
+  getVoteAccounts: [(c) => c.getVoteAccounts('confirmed'), () => ({ current: many(vote), delinquent: many(vote, 2) })],
+  getClusterNodes: [(c) => c.getClusterNodes(), () => many(() => ({ pubkey: text(random(60)), gossip: pick([null, '1.2.3.4:5']), tpu: null, tpuQuic: '1.2.3.4:6', rpc: null, version: pick([null, '4.0.0']), featureSet: 5, shredVersion: 6 }))],
+  getRecentPrioritizationFees: [(c, w) => c.getRecentPrioritizationFees?.({ lockedWritableAccounts: [id(w, 1)] }), () => many(() => ({ slot: 5, prioritizationFee: random(1e6) }))],
+  getRecentPerformanceSamples: [(c) => c.getRecentPerformanceSamples(20), () => many(() => ({ slot: 5, numTransactions: 6, numSlots: 7, samplePeriodSecs: 60, numNonVoteTransactions: 8 }))],
+  getInflationReward: [(c, w) => c.getInflationReward([id(w, 1), id(w, 2)], 5), () => many(() => pick([null, { epoch: 5, effectiveSlot: 6, amount: 7, postBalance: 8, commission: pick([null, 5]) }]))],
+  getSupply: [(c) => c.getSupply(), () => context({ total: 5, circulating: 4, nonCirculating: 1, nonCirculatingAccounts: many(() => text(random(60))) })],
+  getLargestAccounts: [(c) => c.getLargestAccounts({ filter: 'circulating' }), () => context(many(() => ({ lamports: 5, address: text(random(60)) })))],
+  getTokenLargestAccounts: [(c, w) => c.getTokenLargestAccounts(id(w, 1)), () => context(many(() => ({ address: text(random(60)), amount: '5', decimals: 0, uiAmount: pick([5, null]), uiAmountString: '5' })))],
+  simulateTransaction: [(c, w) => c.simulateTransaction(simulated(w), { sigVerify: false, innerInstructions: true }), () => context({
+    err: pick([null, 'x', { InstructionError: [0, 'y'] }]), logs: pick([null, ['a', 'b']]), unitsConsumed: 5, loadedAccountsDataSize: 6, replacementBlockhash: null,
+    accounts: pick([null, [null, { data: ['AQID', 'base64'], executable: false, lamports: 5, owner: text(1), rentEpoch: 5, space: 3 }]]), returnData: pick([null, { programId: text(2), data: ['AQID', 'base64'] }]),
+    innerInstructions: pick([null, [{ index: 0, instructions: parsedInstructions() }]]),
+  })],
+  'simulateTransaction, bad arguments': [(c, w) => c.simulateTransaction(simulated(w), [w.Keypair.fromSeed(pool[1])]), () => context({ err: null, logs: [] })],
+  'simulateTransaction, legacy': [(c, w) => c.simulateTransaction(new w.Transaction({ feePayer: id(w, 1) }).add(w.SystemProgram.transfer({ fromPubkey: id(w, 1), toPubkey: id(w, 2), lamports: 5 }))), () => context({ err: null, logs: ['a'], blockhash: HASH, lastValidBlockHeight: 5 })],
   getParsedBlock: [(c) => c.getParsedBlock?.(5, { maxSupportedTransactionVersion: 0 }), () => blockOf([parsedEntry(0), parsedEntry('legacy'), ...(plain.MessageV1 ? [parsedEntry(1)] : [])])],
 };
 
@@ -277,6 +384,12 @@ test('replies with one wrong or missing field: same result or same error', async
   assert.ok(count > 1000);
 });
 
+test('tables with an odd name in them go to web3.js', async () => {
+  for (const [name, wrap] of [['getLeaderSchedule', (t) => t], ['getBlockProduction', (t) => `{"context":{"slot":5},"value":{"byIdentity":${t},"range":{"firstSlot":1,"lastSlot":2}}}`]]) {
+    for (const table of ['{"__proto__":[1,2],"a":[3]}', '{"constructor":[1]}', '{"__proto__":5}', '[[1],[2]]', '{"a":[1,null]}', '{}']) await sameReply((c) => c[name](), () => JSON.parse(wrap(table)), `${name} ${table}`);
+  }
+});
+
 test('live updates', () => {
   const samples = { _wsOnAccountNotification: () => info(), _wsOnProgramAccountNotification: () => ({ pubkey: text(1), account: info() }), _wsOnLogsNotification: () => ({ err: null, logs: ['a'], signature: 's' }) };
   for (const [name, sample] of Object.entries(samples)) {
@@ -304,7 +417,7 @@ test('every self-check passes on this web3.js, so the fast versions are really i
   const made = new Map(replies(plain, watch).map(([target, name, make]) => [name, target[name] && make(target[name])]));
   for (const [name, [, answer]] of Object.entries(calls)) {
     const method = name.split(',')[0];
-    if (!made.get(method) || name.endsWith('none')) continue;
+    if (!made.get(method) || /none|bad arguments|legacy/.test(name)) continue;
     last = undefined;
     const c = connect(plain, answer);
     Object.defineProperty(c, method, { value: made.get(method) });
@@ -313,6 +426,32 @@ test('every self-check passes on this web3.js, so the fast versions are really i
     if (last === false || last === undefined) off.push(name);
   }
   if (process.env.WEB3) console.log(`off on this version: ${off.join(', ') || 'none'}`); else assert.deepEqual(off, []);
+});
+
+test('blood-web3/token: same accounts and mints as spl-token alone', { skip: Boolean(process.env.WEB3) }, async () => {
+  const token = await import('../dist/token.js');
+  const spl = await import('@solana/spl-token');
+  assert.deepEqual(token.active(), { accounts: true, mints: true });
+  assert.ok(Object.hasOwn(spl.AccountLayout, 'decode'));
+  const holder = new main.PublicKey(pool[1]);
+  const jobs = [];
+  for (let i = 0; i < 400; i++) {
+    const [size, start] = [pick([165, 82, 170, 200, 500, 164, 81, 0]), random(9)];
+    const data = bytes(size + start).subarray(start);
+    if (i % 2 && size > 164) { data[45] = 1; data[108] = 1 + random(2); if (size > 165) data[165] = 2; }
+    const kinds = [data, Buffer.from(data), Buffer.from(data.buffer, data.byteOffset, data.length)];
+    for (const bin of kinds) for (const layout of ['AccountLayout', 'MintLayout']) jobs.push(() => spl[layout].decode(bin), () => spl[layout].decode(bin, 0), () => spl[layout].decode(bin, 3));
+    for (const owner of [spl.TOKEN_PROGRAM_ID, spl.TOKEN_2022_PROGRAM_ID, holder]) for (const name of ['unpackAccount', 'unpackMint']) jobs.push(() => spl[name](holder, { data: kinds[1], owner }, owner === holder ? undefined : owner));
+  }
+  for (const bad of [undefined, null, 'x', [1, 2], {}]) jobs.push(() => spl.AccountLayout.decode(bad), () => spl.MintLayout.decode(bad));
+  const fast = jobs.map(outcome);
+  token.unpatch();
+  assert.deepEqual(token.active(), { accounts: false, mints: false });
+  assert.ok(!Object.hasOwn(spl.AccountLayout, 'decode'));
+  jobs.forEach((job, i) => assert.deepEqual(fast[i], outcome(job), `job ${i}`));
+  assert.ok(fast.filter((r) => !String(r).startsWith('threw')).length > jobs.length / 3);
+  assert.deepEqual(token.patch(), { accounts: true, mints: true });
+  assert.deepEqual(token.patch({ AccountLayout: {}, MintLayout: undefined }), { accounts: false, mints: false });
 });
 
 test('patch and unpatch', () => {
@@ -328,7 +467,7 @@ test('patch and unpatch', () => {
 
 test('dist is up to date', { skip: Boolean(process.env.WEB3) }, () => {
   const root = fileURLToPath(new URL('..', import.meta.url));
-  const files = ['dist/index.js', 'dist/index.cjs'].map((f) => root + f).filter(existsSync);
+  const files = ['dist/index.js', 'dist/index.cjs', 'dist/token.js', 'dist/token.cjs'].map((f) => root + f).filter(existsSync);
   const sum = () => files.map((f) => createHash('sha256').update(readFileSync(f)).digest('hex')).join();
   const before = sum();
   execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: root });

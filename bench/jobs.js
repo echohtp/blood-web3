@@ -3,8 +3,9 @@
 import {
   Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, TransactionMessage, VersionedTransaction,
 } from '@solana/web3.js';
-import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from '@solana/spl-token';
+import { AccountLayout, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import { active, patch, unpatch } from '../dist/index.js';
+import { patch as patchToken, unpatch as unpatchToken } from '../dist/token.js';
 
 const ROUNDS = 9;
 const WARMUP = 3;
@@ -43,6 +44,14 @@ function jobs() {
       },
     })),
   });
+  const leaders = server(Object.fromEntries(some(1000, (n) => [address(), some(432, (i) => n + i * 1000)])));
+  const vote = () => ({ activatedStake: 5e13, commission: 5, epochCredits: some(5, (i) => [900 + i, 5e8, 4e8]), epochVoteAccount: true, lastVote: 4e8, nodePubkey: address(), rootSlot: 4e8, votePubkey: address() });
+  const votes = server({ current: some(1000, vote), delinquent: some(30, vote) });
+  const statuses = server({ context: { slot: 1 }, value: some(256, () => ({ slot: 5, confirmations: 3, err: null, status: { Ok: null }, confirmationStatus: 'confirmed' })) });
+  const simulated = server({ context: { slot: 1 }, value: {
+    err: null, logs: some(80, () => 'Program log: Instruction: Transfer'), unitsConsumed: 90000, returnData: null, innerInstructions: null,
+    accounts: some(4, () => ({ data: [base64(165), 'base64'], executable: false, lamports: 2039280, owner: program, rentEpoch: 5, space: 165 })),
+  } });
 
   const payer = Keypair.generate();
   const recentBlockhash = address();
@@ -62,6 +71,12 @@ function jobs() {
   const oldWires = swaps.map(sendOld);
   const secrets = some(100, () => Keypair.generate().secretKey);
   const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16)).join();
+  // Version 1: settings, accounts, instruction sizes, their contents, one signature. web3.js reads this but does not write it.
+  const newWires = some(100, () => Uint8Array.from([
+    0x81, 1, 0, 1, 7, 0, 0, 0, ...random(32), 3, 14, ...random(14 * 32), ...random(6), 0, 0, 64, 13, 3, 0,
+    ...some(3, () => [13, 12, 40, 0]).flat(), ...some(3, () => [...some(12, (i) => i), ...random(40)]).flat(), ...random(64),
+  ]));
+  const tokenAccounts = some(5000, () => Buffer.from(random(165)));
   const transfers = keys.map((toPubkey) => [SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey, lamports: 5 })]);
 
   // name: [what to do, its inputs, how to compare the results]
@@ -70,12 +85,18 @@ function jobs() {
     'getBlock, 400 transactions': [() => block.getBlock(5, { maxSupportedTransactionVersion: 0 }), [0], (r) => JSON.stringify(r)],
     'getSignaturesForAddress, 1,000': [() => history.getSignaturesForAddress(TOKEN_PROGRAM_ID), [0], (r) => JSON.stringify(r)],
     'getMultipleAccountsInfo, 100': [() => hundred.getMultipleAccountsInfo(keys), [0], (r) => JSON.stringify(r)],
+    'getLeaderSchedule, one epoch': [() => leaders.getLeaderSchedule(), [0], (r) => JSON.stringify(r)],
+    'getVoteAccounts, 1,030': [() => votes.getVoteAccounts(), [0], (r) => JSON.stringify(r)],
+    'getSignatureStatuses, 256': [() => statuses.getSignatureStatuses(['a']), [0], (r) => JSON.stringify(r)],
     'build, sign, serialize a swap (v0)': [send, swaps, hex],
     'build, sign, serialize a swap (legacy)': [sendOld, swaps, hex],
     'build, sign, serialize a transfer (legacy)': [sendOld, transfers, hex],
+    'simulateTransaction, 80 log lines': [(made) => simulated.simulateTransaction(made, { sigVerify: false }), swaps.map(buildV0), (r) => JSON.stringify(r)],
     'VersionedTransaction.deserialize': [(wire) => VersionedTransaction.deserialize(wire), wires, (r) => hex(r.serialize())],
+    'VersionedTransaction.deserialize, version 1': [(wire) => VersionedTransaction.deserialize(wire), newWires, (r) => JSON.stringify(r)],
     'Transaction.from': [(wire) => Transaction.from(wire), oldWires, (r) => hex(r.serialize())],
     'getAssociatedTokenAddressSync': [(mint) => getAssociatedTokenAddressSync(mint, payer.publicKey), keys, String],
+    'AccountLayout.decode, 5,000 token accounts': [(list) => list.map((data) => AccountLayout.decode(data)), [tokenAccounts], (r) => r.map((a) => `${a.mint} ${a.owner} ${a.amount} ${a.closeAuthority}`).join()],
     'Keypair.generate': [() => Keypair.generate(), texts, (r) => String(r.secretKey.length)],
     'Keypair.fromSecretKey': [(secret) => Keypair.fromSecretKey(secret), secrets, (r) => hex(r.secretKey)],
     'new PublicKey(text)': [(text) => new PublicKey(text), some(20, () => texts).flat(), String],
@@ -90,7 +111,7 @@ export async function run() {
     const answers = {};
     for (let round = -WARMUP; round < ROUNDS; round++) {
       for (const kind of ['before', 'after']) {
-        if (kind === 'after') patch(); else unpatch();
+        if (kind === 'after') { patch(); patchToken(); } else { unpatch(); unpatchToken(); }
         if (active().transactions !== (kind === 'after')) throw new Error('blood-web3 is not available here');
         const made = [];
         const start = performance.now();

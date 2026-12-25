@@ -90,6 +90,11 @@ class Reader {
   list() {
     return Array.from(this.view(this.length()));
   }
+
+  /** A little-endian number of 4 bytes. */
+  four() {
+    return this.byte() + this.byte() * 2 ** 8 + this.byte() * 2 ** 16 + this.byte() * 2 ** 24;
+  }
 }
 
 /** Every account an instruction list uses, once, in order of appearance. Undefined if an instruction is unusual. */
@@ -156,7 +161,7 @@ function arrange(accounts) {
 let order; // compares addresses the way web3.js does, without setting up a new comparison for every pair
 
 /** The replacements, as [object, name, fast function, sample call]. */
-export function messages({ PublicKey, Message, MessageV0, VersionedMessage, Transaction, TransactionInstruction, VersionedTransaction }) {
+export function messages({ PublicKey, Message, MessageV0, MessageV1, VersionedMessage, Transaction, TransactionInstruction, VersionedTransaction }) {
   const { constructor: Buffer } = new PublicKey(new Uint8Array(32)).toBuffer(); // web3.js's own Buffer, also in browsers
   const copyOf = (key) => new PublicKey(key);
 
@@ -345,6 +350,32 @@ export function messages({ PublicKey, Message, MessageV0, VersionedMessage, Tran
     return new MessageV0({ header: start.header, staticAccountKeys: start.keys, recentBlockhash: start.recentBlockhash, compiledInstructions, addressTableLookups });
   }
 
+  /** Version 1: settings up front, then all accounts, then all instruction sizes, then their contents. */
+  function readV1(bytes) {
+    if (!(bytes instanceof Uint8Array) || bytes[0] !== 0x81) return undefined;
+    const from = new Reader(bytes);
+    from.byte();
+    const header = { numRequiredSignatures: from.byte(), numReadonlySignedAccounts: from.byte(), numReadonlyUnsignedAccounts: from.byte() };
+    const settings = from.four();
+    const recentBlockhash = from.view(32);
+    const instructionCount = from.byte();
+    const keys = [];
+    for (let left = from.byte(); left > 0 && !from.failed; left--) keys.push(from.view(32));
+    if (from.failed || settings > 0b11111 || (settings & 0b11) === 1 || (settings & 0b11) === 2) return undefined;
+    const transactionConfig = { computeUnitLimit: null, heapSize: null, loadedAccountsDataSizeLimit: null, priorityFee: null };
+    if (settings & 0b11) transactionConfig.priorityFee = from.four() + from.four() * 2 ** 32;
+    if (settings & 0b100) transactionConfig.computeUnitLimit = from.four();
+    if (settings & 0b1000) transactionConfig.loadedAccountsDataSizeLimit = from.four();
+    if (settings & 0b10000) transactionConfig.heapSize = from.four();
+    const sizes = [];
+    for (let left = instructionCount; left > 0 && !from.failed; left--) sizes.push([from.byte(), from.byte(), from.byte() + from.byte() * 256]);
+    const compiledInstructions = sizes.map(([programIdIndex, accounts, data]) => ({
+      programIdIndex, accountKeyIndexes: Array.from(from.view(accounts)), data: new Uint8Array(from.view(data)),
+    }));
+    if (from.failed || from.at !== bytes.length || transactionConfig.priorityFee > Number.MAX_SAFE_INTEGER) return undefined;
+    return new MessageV1({ header, staticAccountKeys: keys.map(copyOf), recentBlockhash: encode(recentBlockhash), compiledInstructions, transactionConfig });
+  }
+
   function readLegacy(source) {
     const bytes = Array.isArray(source) && source.every(isByte) ? Uint8Array.from(source) : source;
     if (!(bytes instanceof Uint8Array) || bytes[0] > 0x7f) return undefined;
@@ -427,11 +458,22 @@ export function messages({ PublicKey, Message, MessageV0, VersionedMessage, Tran
   };
   const v0 = () => compileV0({ ...sample(), addressLookupTableAccounts: tables() });
   const old = () => compileLegacy(sample());
+  const v1 = () => { // web3.js reads version 1 but does not write it
+    const keys = Array.from({ length: 5 }, (_, i) => [...key(i).toBytes()]);
+    const instructions = [[4, [0, 1, 2], [7, 8]], [3, [], []], [4, [2, 3], Array(300).fill(5)]];
+    return Uint8Array.from([
+      0x81, 2, 1, 1, 0b11111, 0, 0, 0, ...key(31).toBytes(), instructions.length, keys.length, ...keys.flat(),
+      1, 2, 3, 4, 5, 6, 0, 0, 1, 0, 0, 128, 9, 8, 7, 0, 0, 0, 4, 0,
+      ...instructions.flatMap(([program, accounts, data]) => [program, accounts.length, data.length & 255, data.length >> 8]),
+      ...instructions.flatMap(([, accounts, data]) => [...accounts, ...data]),
+    ]);
+  };
 
   return [
     [MessageV0, 'compile', compileV0, () => [MessageV0, [{ ...sample(), addressLookupTableAccounts: tables() }]]],
     [MessageV0.prototype, 'serialize', writeV0, () => [v0(), []]],
     [MessageV0, 'deserialize', readV0, () => [MessageV0, [writeV0.call(v0())]]],
+    ...(typeof MessageV1 === 'function' ? [[MessageV1, 'deserialize', readV1, () => [MessageV1, [v1()]]]] : []),
     [Message, 'compile', compileLegacy, () => [Message, [sample()]]],
     [Message.prototype, 'serialize', writeLegacy, () => [old(), []]],
     [Message, 'from', readLegacy, () => [Message, [writeLegacy.call(old())]]],

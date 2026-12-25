@@ -2,3 +2,5 @@ node_modules/
 .blood/
 .DS_Store
 *.log
+bench/rust/data/
+bench/rust/target/

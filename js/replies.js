@@ -35,6 +35,15 @@ const list = (check) => (value) => {
   return true;
 };
 
+/** The same as list(number), for the long ones. */
+const numbers = (value) => {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i++) if (!number(value[i])) return false;
+  return true;
+};
+/** An object used as a table: any names, all values of one kind. */
+const table = (check) => (value) => isObject(value) && !Object.hasOwn(value, '__proto__') && Object.values(value).every(check);
+
 const shape = (fields) => {
   const names = Object.keys(fields);
   const checks = Object.values(fields);
@@ -65,9 +74,9 @@ const keyed = (check) => list(shape({ pubkey: address, account: check }));
 
 const signatures = list(shape({ signature: text, slot: number, err: problem, memo: nullable(text), blockTime: optional(nullable(number)) }));
 
-const lookups = list(shape({ accountKey: address, writableIndexes: list(number), readonlyIndexes: list(number) }));
+const lookups = list(shape({ accountKey: address, writableIndexes: numbers, readonlyIndexes: numbers }));
 const header = shape({ numRequiredSignatures: number, numReadonlySignedAccounts: number, numReadonlyUnsignedAccounts: number });
-const compiled = (data) => list(shape({ accounts: list(number), data, programIdIndex: number }));
+const compiled = (data) => list(shape({ accounts: numbers, data, programIdIndex: number }));
 const message = (data, more) => shape({
   accountKeys: list(address), header, instructions: compiled(data), recentBlockhash: text, addressTableLookups: optional(lookups), ...more,
 });
@@ -87,8 +96,8 @@ const metaWith = (instructions) => nullable(shape({
   err: problem,
   fee: number,
   innerInstructions: optional(nullable(list(shape({ index: number, instructions })))),
-  preBalances: list(number),
-  postBalances: list(number),
+  preBalances: numbers,
+  postBalances: numbers,
   logMessages: optional(nullable(list(text))),
   preTokenBalances: balances,
   postTokenBalances: balances,
@@ -98,6 +107,22 @@ const metaWith = (instructions) => nullable(shape({
 }));
 const meta = metaWith(compiled(text));
 const parsedMeta = metaWith(list(eitherInstruction));
+
+const voteAccounts = list(shape({
+  votePubkey: text, nodePubkey: text, activatedStake: number, epochVoteAccount: flag, epochCredits: list((value) => numbers(value) && value.length === 3), commission: number, lastVote: number, rootSlot: nullable(number),
+}));
+const status = shape({ slot: number, confirmations: nullable(number), err: problem, confirmationStatus: optional(oneOf('processed', 'confirmed', 'finalized')) });
+const contact = shape({ pubkey: text, gossip: nullable(text), tpu: nullable(text), rpc: nullable(text), version: nullable(text) });
+const simulationWith = (more) => withContext(shape({
+  err: problem,
+  logs: nullable(list(text)),
+  accounts: optional(nullable(list(nullable(shape({ executable: flag, owner: text, lamports: number, data: list(text), rentEpoch: optional(number) }))))),
+  unitsConsumed: optional(number),
+  returnData: optional(nullable(shape({ programId: text, data: (value) => Array.isArray(value) && value.length === 2 && text(value[0]) && value[1] === 'base64' }))),
+  ...more,
+}));
+/** The second one is for older web3.js, which passes the inner instructions on without looking at them. */
+const simulations = [simulationWith({ innerInstructions: optional(nullable(list(shape({ index: number, instructions: list(eitherInstruction) })))) }), simulationWith()];
 
 const rewards = optional(list(shape({
   pubkey: text, lamports: number, postBalance: nullable(number), rewardType: nullable(text), commission: optional(nullable(number)),
@@ -172,11 +197,15 @@ const samples = {
     blockhash: HASH, previousBlockhash: KEY, parentSlot: 1, transactions, rewards: [{ pubkey: KEY, lamports: 1, postBalance: 2, rewardType: 'fee' }], blockTime: null, blockHeight: 3,
   }),
 };
+const sampleVotes = () => [{ votePubkey: KEY, nodePubkey: HASH, activatedStake: 1, epochVoteAccount: true, epochCredits: [[1, 2, 3]], commission: 4, lastVote: 5, rootSlot: null, extra: 6 }];
 const inContext = (value) => ({ context: { slot: 1, apiVersion: 'a' }, value });
 
+const blockSignatures = shape({ blockhash: text, previousBlockhash: text, parentSlot: number, signatures: list(text), blockTime: nullable(number) });
+const sampleBlockSignatures = () => ({ blockhash: HASH, previousBlockhash: KEY, parentSlot: 1, signatures: ['a'], blockTime: null });
+
 /**
- * The Connection methods, each as: which kind of reply these arguments give (a name for the self-check, the check, a
- * sample). Undefined: leave it to web3.js.
+ * The Connection methods, each as: which kind of reply these arguments give (a name for the self-check, the check or
+ * several to choose from, a sample). Undefined: leave it to web3.js.
  */
 const kindsFor = (hasV1, { compiledSingle, parsedSingle, block, parsedBlock, accountsBlock }) => ({
   getProgramAccounts: (_, options) => {
@@ -198,6 +227,25 @@ const kindsFor = (hasV1, { compiledSingle, parsedSingle, block, parsedBlock, acc
     if (options?.transactionDetails === 'accounts') return ['accounts', accountsBlock, () => samples.block([{ version: 0, transaction: { accountKeys: samples.annotated(), signatures: ['a'] }, meta: samples.meta(samples.compiled()) }])];
     return options?.transactionDetails === undefined || options.transactionDetails === 'full' ? ['full', block, () => samples.block(samples.entries(hasV1)), buildAll] : undefined;
   },
+  getBlockSignatures: () => ['plain', blockSignatures, sampleBlockSignatures],
+  getConfirmedBlockSignatures: () => ['plain', blockSignatures, sampleBlockSignatures],
+  getBlocks: () => ['plain', numbers, () => [1, 2]],
+  getSignatureStatuses: () => ['plain', withContext(list(nullable(status))), () => inContext([null, { slot: 1, confirmations: null, err: { a: 1 }, status: 2 }, { slot: 1, confirmations: 2, err: null, confirmationStatus: 'confirmed' }])],
+  getLeaderSchedule: () => ['plain', table(numbers), () => ({ [KEY]: [1, 2], [HASH]: [] })],
+  getBlockProduction: () => ['plain', withContext(shape({ byIdentity: table(numbers), range: shape({ firstSlot: number, lastSlot: number }) })), () => inContext({ byIdentity: { [KEY]: [1, 2] }, range: { firstSlot: 1, lastSlot: 2 } })],
+  getVoteAccounts: () => ['plain', shape({ current: voteAccounts, delinquent: voteAccounts }), () => ({ current: sampleVotes(), delinquent: [] })],
+  getClusterNodes: () => ['plain', list(contact), () => [{ pubkey: KEY, gossip: 'a', tpu: null, rpc: null, version: '1', extra: 2 }]],
+  getRecentPrioritizationFees: () => ['plain', list(shape({ slot: number, prioritizationFee: number })), () => [{ slot: 1, prioritizationFee: 2 }]],
+  getRecentPerformanceSamples: () => ['plain', list(shape({ slot: number, numTransactions: number, numSlots: number, samplePeriodSecs: number })), () => [{ slot: 1, numTransactions: 2, numSlots: 3, samplePeriodSecs: 4, numNonVoteTransactions: 5 }]],
+  getInflationReward: () => ['plain', list(nullable(shape({ epoch: number, effectiveSlot: number, amount: number, postBalance: number, commission: optional(nullable(number)) }))), () => [null, { epoch: 1, effectiveSlot: 2, amount: 3, postBalance: 4 }]],
+  getSupply: () => ['plain', withContext(shape({ total: number, circulating: number, nonCirculating: number, nonCirculatingAccounts: list(address) })), () => inContext({ total: 1, circulating: 2, nonCirculating: 3, nonCirculatingAccounts: [KEY] })],
+  getLargestAccounts: () => ['plain', withContext(list(shape({ lamports: number, address }))), () => inContext([{ lamports: 1, address: KEY }])],
+  getTokenLargestAccounts: () => ['plain', withContext(list(shape({ address, amount: text, uiAmount: nullable(number), decimals: number, uiAmountString: optional(text) }))), () => inContext([{ address: KEY, amount: '1', uiAmount: null, decimals: 0 }])],
+  /** Only for version 0 transactions: the older kind signs and asks for a blockhash on the way. */
+  simulateTransaction: (transaction) => (isObject(transaction) && 'message' in transaction ? ['plain', simulations, () => inContext({
+    err: { a: 1 }, logs: ['a'], accounts: [null, { executable: false, owner: KEY, lamports: 1, data: ['AQID', 'base64'] }], returnData: { programId: KEY, data: ['AQID', 'base64'] },
+    innerInstructions: [{ index: 0, instructions: [{ parsed: { a: 1 }, program: 'a', programId: KEY }, { accounts: [HASH], data: '2Uw1', programId: KEY, stackHeight: 1 }] }],
+  })] : undefined),
   getParsedBlock: (_, options) => (options?.transactionDetails === undefined || options.transactionDetails === 'full' ? ['full', parsedBlock, () => samples.block(samples.parsedEntries())] : undefined),
 });
 
@@ -281,7 +329,7 @@ export function replies(web3, isSame) {
   const hasV1 = typeof web3.MessageV1 === 'function';
   const kinds = kindsFor(hasV1, transactionChecks(hasV1));
   const methods = Object.entries(kinds).map(([name, kindOf]) => [Connection.prototype, name, (own) => {
-    const modes = new Map(); // kind of reply: whether to fill in missing fields, or null if the self-check failed
+    const modes = new Map(); // kind of reply: { check, fills: add missing fields? }, or null if the self-check failed
     const isBatch = name.endsWith('Transactions');
     const channel = isBatch ? '_rpcBatchRequest' : '_rpcRequest';
     const readAll = (reply, check, finish, fills) => {
@@ -294,7 +342,7 @@ export function replies(web3, isSame) {
     return async function (...args) { // eslint-disable-line func-names
       const kind = kindOf(...args);
       if (kind === undefined || modes.get(kind[0]) === null || this._buildArgs !== Connection.prototype._buildArgs) return own.apply(this, args);
-      const [id, check, sample, finish] = kind;
+      const [id, checks, sample, finish] = kind;
       if (!modes.has(id)) {
         let expected;
         try {
@@ -302,15 +350,17 @@ export function replies(web3, isSame) {
         } catch {
           return own.apply(this, args); // these arguments do not work: web3.js says why
         }
-        modes.set(id, [false, true].find((fills) => isSame(expected, readAll(wrap(sample()), check, finish, fills))) ?? null);
+        const options = [checks].flat().flatMap((check) => [{ check, fills: false }, { check, fills: true }]);
+        modes.set(id, options.find(({ check, fills }) => isSame(expected, readAll(wrap(sample()), check, finish, fills))) ?? null);
         if (modes.get(id) === null) return own.apply(this, args);
       }
+      const { check, fills } = modes.get(id);
       // web3.js makes the request. A reply that is read here stops it there, with the result as `done`.
       const done = {};
       try {
         return await own.apply(answering(this, channel, async (...request) => {
           const reply = await this[channel](...request);
-          const result = readAll(reply, check, finish, modes.get(id));
+          const result = readAll(reply, check, finish, fills);
           if (result === undefined) return reply;
           done.result = result;
           throw done;

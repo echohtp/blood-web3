@@ -122,6 +122,12 @@ th, td { text-align: right; font-weight: 400; padding: .4rem 1.4rem .4rem 0; bor
 th:first-child { text-align: left; }
 thead th { color: var(--soft); }
 
+.compare { width: 100%; margin-top: 0; }
+.compare th:first-child { white-space: normal; }
+.compare td { color: var(--soft); }
+.compare .after { color: var(--text); }
+.compare th:last-child, .compare td:last-child { padding-right: 0; }
+
 pre { font: inherit; background: var(--box); padding: 1.2rem 1.3rem; overflow-x: auto; line-height: 1.75; }
 pre i { font-style: normal; color: var(--soft); }
 del { color: var(--soft); text-decoration-color: var(--blood); text-decoration-thickness: 2px; }
@@ -152,6 +158,7 @@ dd code { color: var(--text); }
   .top nav { gap: .2rem 1.2rem; }
   .fields strong { font-size: 2.8rem; }
   .tabs span { padding-inline: .85rem; }
+  .compare th, .compare td { padding-right: .8rem; font-size: .84rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

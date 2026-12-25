@@ -2,7 +2,7 @@ import * as web3js from '@solana/web3.js';
 import { active as pdaActive, patch as patchPda, unpatch as unpatchPda } from 'blood-pda';
 import { encode, decode, engine } from 'blood58';
 import bs58 from 'bs58';
-import { available, keys } from './keys.js';
+import { available, forget, keys } from './keys.js';
 import { messages } from './messages.js';
 import { replies } from './replies.js';
 import { isSame } from './same.js';
@@ -130,12 +130,16 @@ export function patch(web3 = WEB3) {
   return active(web3);
 }
 
+/** Drops the keys that were kept ready for the next signature. The parts stay on. */
+export { forget };
+
 /** Puts back the functions web3.js came with. */
 export function unpatch(web3 = WEB3) {
   const state = patched.get(web3.PublicKey);
   if (!state) return;
   state.undo.reverse().forEach((put) => put());
   patched.delete(web3.PublicKey);
+  forget(); // the keys that were kept ready
   unpatchPda(web3.PublicKey);
 }
 

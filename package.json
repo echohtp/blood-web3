@@ -1,6 +1,6 @@
 {
   "name": "blood-web3",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One import makes @solana/web3.js faster: big RPC replies, signing, addresses and building transactions. No calls to change.",
   "keywords": ["solana", "web3.js", "rpc", "getProgramAccounts", "transaction", "pda", "ed25519", "base58", "wasm", "webassembly", "blood", "fast"],
   "license": "MIT",
@@ -17,6 +17,10 @@
       "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
       "require": { "types": "./dist/index.d.cts", "default": "./dist/index.cjs" }
     },
+    "./token": {
+      "import": { "types": "./dist/token.d.ts", "default": "./dist/token.js" },
+      "require": { "types": "./dist/token.d.cts", "default": "./dist/token.cjs" }
+    },
     "./package.json": "./package.json"
   },
   "files": ["dist"],
@@ -28,6 +32,7 @@
     "site": "node scripts/site.mjs && node scripts/art.mjs"
   },
   "dependencies": { "blood-pda": "^0.1.0", "blood58": "^0.1.0", "bs58": "^4.0.1" },
-  "peerDependencies": { "@solana/web3.js": "^1.70.0" },
+  "peerDependencies": { "@solana/spl-token": "*", "@solana/web3.js": "^1.70.0" },
+  "peerDependenciesMeta": { "@solana/spl-token": { "optional": true } },
   "devDependencies": { "@coral-xyz/anchor": "^0.32.1", "@solana/spl-token": "^0.4.15", "@solana/web3.js": "^1.99.0", "esbuild": "^0.28.2" }
 }

@@ -1,11 +1,12 @@
 // Fills docs/ (the landing page) with web3.js and the current build to run side by side, and writes the benchmark
 // results into the page and the README.
 import { build } from 'esbuild';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 const results = JSON.parse(readFileSync('bench/results.json', 'utf8'));
+const rust = JSON.parse(readFileSync('bench/rust.json', 'utf8'));
 
 const { metafile } = await build({
   stdin: { contents: "export { Connection, PublicKey } from '@solana/web3.js'; export { patch, unpatch } from './dist/index.js';", resolveDir: '.' },
@@ -32,7 +33,7 @@ const notices = packages.map((dir) => {
   return `${name} ${version} (${license ?? 'license below'})\n\n${file ? readFileSync(`${dir}/${file}`, 'utf8').trim() : 'The package has no license file.'}`;
 });
 writeFileSync('docs/vendor/LICENSES.txt', `solana.js contains these packages.\n\n${notices.join(`\n\n${'-'.repeat(80)}\n\n`)}\n`);
-writeFileSync('docs/results.js', `// Written by scripts/site.mjs from bench/results.json.\nexport default ${JSON.stringify(results, null, 2)};\n`);
+writeFileSync('docs/results.js', `// Written by scripts/site.mjs from bench/results.json and bench/rust.json.\nexport default ${JSON.stringify(results, null, 2)};\nexport const rust = ${JSON.stringify(rust, null, 2)};\n`);
 
 const run = (start) => results.runs.find((r) => r.name.startsWith(start));
 const times = ({ before, after }) => Math.floor(before / after);
@@ -52,10 +53,18 @@ const table = [
   '',
   `${results.machine}, web3.js ${results.web3}, ${results.date}.`,
 ].join('\n');
-if (existsSync('README.md')) {
-  const marks = /<!-- numbers -->[^]*?<!-- \/numbers -->/;
-  const text = fill(readFileSync('README.md', 'utf8'));
-  if (!marks.test(text)) throw new Error('README.md has no place for the numbers');
-  writeFileSync('README.md', text.replace(marks, `<!-- numbers -->\n\n${table}\n\n<!-- /numbers -->`));
+const rustTable = [
+  row(['', 'web3.js', 'with blood-web3', 'Rust']),
+  row(['---', '--:', '--:', '--:']),
+  ...Object.entries(rust.jobs).map(([name, job]) => row([name, time(job.before), time(job.after), time(job.rust)])),
+  '',
+  `${rust.machine}, Node ${parseInt(rust.node, 10)}, solana-rpc-client ${rust.client}, ${rust.date}.`,
+].join('\n');
+let text = fill(readFileSync('README.md', 'utf8'));
+for (const [name, content] of [['numbers', table], ['rust', rustTable]]) {
+  const marks = new RegExp(`<!-- ${name} -->[^]*?<!-- /${name} -->`);
+  if (!marks.test(text)) throw new Error(`README.md has no place for ${name}`);
+  text = text.replace(marks, () => `<!-- ${name} -->\n\n${content}\n\n<!-- /${name} -->`);
 }
+writeFileSync('README.md', text);
 console.log(`${packages.length} packages in docs/vendor/solana.js, ${readFileSync('docs/vendor/solana.js').length} bytes`, facts);

@@ -38,11 +38,53 @@ function withKey(seed, job) {
   }
 }
 
-/** The signature, or undefined if this is not a plain 64-byte secret key. */
-function sign(message, secretKey) {
-  if (!isBytes(secretKey, 64) || !(message instanceof Uint8Array)) return undefined;
-  return withKey(secretKey.subarray(0, 32), (key) => new Uint8Array(crypto.sign(null, message, key)));
+/**
+ * Keys that have signed before, ready for the next signature: signer object to { seed, key, publicKey }. An entry goes
+ * away with its signer, and is only used while the signer still holds the same secret key.
+ */
+let ready = new WeakMap();
+
+/** Signatures made here: signature object to copies of { signature, message, publicKey }. */
+let made = new WeakMap();
+
+/** Lets go of all of them. */
+export function forget() {
+  ready = new WeakMap();
+  made = new WeakMap();
 }
+
+function readyKey(signer, seed) {
+  const known = ready.get(signer);
+  if (known !== undefined) {
+    if (crypto.timingSafeEqual(known.seed, seed)) return known;
+    known.seed.fill(0);
+  }
+  const entry = { seed: new Uint8Array(seed), key: withKey(seed, (key) => crypto.createPrivateKey(key)), publicKey: undefined };
+  ready.set(signer, entry);
+  return entry;
+}
+
+/** The signature, or undefined if this signer has no plain 64-byte secret key. */
+function sign(message, signer) {
+  const { secretKey } = signer;
+  if (!isBytes(secretKey, 64) || !(message instanceof Uint8Array)) return undefined;
+  return new Uint8Array(crypto.sign(null, message, readyKey(signer, secretKey.subarray(0, 32)).key));
+}
+
+/** Notes that `stored` holds a signature made here, so that nobody has to check it again. */
+function remember(stored, signature, message, signer) {
+  const entry = ready.get(signer);
+  if (entry === undefined || typeof stored !== 'object' || stored === null) return;
+  // The public key that belongs to the secret key, whatever the signer says it is.
+  entry.publicKey ??= new Uint8Array(crypto.createPublicKey(entry.key).export({ format: 'der', type: 'spki' }).subarray(12));
+  made.set(stored, { signature, message: new Uint8Array(message), publicKey: entry.publicKey });
+}
+
+const isEqual = (a, b) => globalThis.Buffer.compare(a, b) === 0;
+const isKnown = (signature, message, publicKey) => {
+  const known = made.get(signature);
+  return known !== undefined && isEqual(known.signature, signature) && isEqual(known.publicKey, publicKey) && isEqual(known.message, message);
+};
 
 function publicKeyOf(seed) {
   return withKey(seed, (key) => new Uint8Array(crypto.createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(12)));
@@ -58,6 +100,7 @@ const isPlainPoint = (bytes, at) => {
 function isValid(signature, message, publicKey) {
   if (!isBytes(signature, 64) || !isBytes(publicKey, 32) || !(message instanceof Uint8Array)) return false;
   if (!isPlainPoint(signature, 0) || !isPlainPoint(publicKey, 0)) return false;
+  if (isKnown(signature, message, publicKey)) return true;
   return crypto.verify(null, message, { key: wrap(SPKI, publicKey), format: 'der', type: 'spki' }, signature);
 }
 
@@ -96,16 +139,19 @@ export function keys({ Keypair, Transaction, VersionedTransaction }) {
       if (!Array.isArray(signers)) return own.apply(this, arguments);
       const message = this.message.serialize();
       const required = this.message.staticAccountKeys.slice(0, this.message.header.numRequiredSignatures);
-      const made = signers.map((signer) => [required.findIndex((key) => key.equals(signer.publicKey)), sign(message, signer.secretKey)]);
-      if (made.some(([index, signature]) => index < 0 || signature === undefined)) return own.apply(this, arguments);
-      for (const [index, signature] of made) this.signatures[index] = signature;
+      const results = signers.map((signer) => [required.findIndex((key) => key.equals(signer.publicKey)), sign(message, signer)]);
+      if (results.some(([index, signature]) => index < 0 || signature === undefined)) return own.apply(this, arguments);
+      for (const [index, signature] of results) this.signatures[index] = signature;
       return undefined;
     }],
     [Transaction.prototype, '_partialSign', (own) => function (message, ...signers) {
       const bytes = message.serialize();
-      const made = signers.map((signer) => sign(bytes, signer.secretKey));
-      if (made.includes(undefined)) return own.apply(this, arguments);
-      signers.forEach((signer, i) => this._addSignature(signer.publicKey, made[i]));
+      const results = signers.map((signer) => sign(bytes, signer));
+      if (results.includes(undefined)) return own.apply(this, arguments);
+      signers.forEach((signer, i) => {
+        this._addSignature(signer.publicKey, results[i]);
+        remember(this.signatures.find(({ publicKey }) => publicKey.equals(signer.publicKey))?.signature, results[i], bytes, signer);
+      });
       return undefined;
     }],
     [Transaction.prototype, '_getMessageSignednessErrors', (own) => function (message, requireAll) {

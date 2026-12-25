@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-25",
+  "machine": "Apple M2 Max",
+  "node": "24.13.0",
+  "client": "4.5.2",
+  "unit": "microseconds per call, median of three runs of nine rounds",
+  "jobs": {
+    "load 5,000 accounts": {
+      "before": 213271.04,
+      "after": 7538.33,
+      "rust": 7290.5
+    },
+    "read a real mainnet block": {
+      "before": 239911.42,
+      "after": 11374.54,
+      "rust": 8523.58
+    },
+    "read 1,000 signatures": {
+      "before": 33420.08,
+      "after": 462.29,
+      "rust": 432.79
+    },
+    "read 100 accounts": {
+      "before": 3008.25,
+      "after": 210.29,
+      "rust": 129.25
+    },
+    "build, sign, serialize a swap (v0)": {
+      "before": 709.68,
+      "after": 65.27,
+      "rust": 15.67
+    },
+    "build, sign, serialize a swap (legacy)": {
+      "before": 5396.58,
+      "after": 95.64,
+      "rust": 14.77
+    },
+    "read a v0 transaction from bytes": {
+      "before": 58.84,
+      "after": 8.7,
+      "rust": 0.19
+    },
+    "find one token address": {
+      "before": 234.41,
+      "after": 9.18,
+      "rust": 2.59
+    }
+  }
+}
