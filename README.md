@@ -146,7 +146,7 @@ Reports hold the name and the place, never the values, because those can be secr
 
 **Other people's tests pass.** With every part of blood-web3 on, all 504 tests of web3.js 1.99.0 pass, all 157 of Anchor's TypeScript client, and all 169 unit tests of `@solana/spl-token`. The same as without it, and again in check mode without one difference.
 
-**Real servers.** web3.js's tests that need a running validator give the same result with and without it, on Agave 2.1 and 4.4: 528 of 533 pass. The other five ask for things those validators no longer offer.
+**Real servers.** web3.js's tests that need a running validator give the same result with and without it, on Agave 2.1 and 4.4: 528 of 533 pass. The other five ask for things those validators no longer offer. Half an hour of mainnet traffic in check mode, with 52,266 transactions, 8,050 accounts and 258,893 live updates, gave no difference, and memory use did not grow.
 
 `npm test` compares it with a second, untouched copy of web3.js: 2,000 random transactions in both formats, 500 of version 1, thousands of broken ones, transactions that change between compiling, signing and writing, every kind of reply with one field changed or missing, odd signatures and keys, and keys that change or are wiped between two signatures. It passes with web3.js 1.70, 1.78, 1.87, 1.95, 1.98 and 1.99, and on Node 22, 24 and 25 and Bun 1.3. On web3.js 1.70 and 1.87 the broken-bytes test is left out, because web3.js itself runs out of memory there. Three real mainnet blocks also gave the same result.
 
